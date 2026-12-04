@@ -238,7 +238,28 @@ async def chat_websocket(
             if msg_type == "poll_vote":
                 poll_id = data.get("poll_id")
                 if poll_id:
-                    original_poll = db.query(models.Message).filter_by(id=poll_id).first()
+                    original_poll = None
+                    try:
+                        poll_uuid = UUID(str(poll_id))
+                        original_poll = db.query(models.Message).filter_by(id=poll_uuid).first()
+                    except (ValueError, TypeError, Exception):
+                        # Client sent temporary client_msg_id before server roundtrip completed: search by metadata
+                        try:
+                            client_polls = db.query(models.Message).filter(
+                                models.Message.channel_id == channel_id,
+                                models.Message.type == "poll"
+                            ).order_by(models.Message.created_at.desc()).limit(10).all()
+                            for cp in client_polls:
+                                cp_meta = cp.metadata_payload or {}
+                                if isinstance(cp_meta, str):
+                                    try: cp_meta = json.loads(cp_meta)
+                                    except Exception: cp_meta = {}
+                                if str(cp_meta.get("client_msg_id") or "") == str(poll_id):
+                                    original_poll = cp
+                                    break
+                        except Exception:
+                            original_poll = None
+
                     if original_poll:
                         # Extract existing votes
                         current_meta = original_poll.metadata_payload or {}
@@ -247,29 +268,33 @@ async def chat_websocket(
                             except: current_meta = {}
                             
                         votes = current_meta.get("votes", {})
+                        if not isinstance(votes, dict):
+                            votes = {}
                         
                         # Handle toggle logic for votes based on single/multi select
-                        option_voted = content
+                        option_voted = (content or "").strip()
                         is_multi = current_meta.get("is_multi_select", False)
                         user_id_str = str(user.id)
+
+                        # Find and pop any existing vote key for this user case-insensitively
+                        u_key = next((k for k in list(votes.keys()) if str(k).strip().lower() == user_id_str.strip().lower()), None)
+                        current_val = votes.pop(u_key) if u_key is not None else None
                         
                         if is_multi:
                             # If multi-select, user's vote is a list of options
-                            user_votes = votes.get(user_id_str, [])
-                            if isinstance(user_votes, str): user_votes = [user_votes]
-                            if option_voted in user_votes:
-                                user_votes.remove(option_voted)
+                            user_votes = current_val if isinstance(current_val, list) else ([current_val] if current_val else [])
+                            match_idx = next((i for i, x in enumerate(user_votes) if str(x).strip().lower() == option_voted.lower()), None)
+                            if match_idx is not None:
+                                user_votes.pop(match_idx)
                             else:
                                 user_votes.append(option_voted)
                                 
-                            if not user_votes:
-                                if user_id_str in votes: del votes[user_id_str]
-                            else:
+                            if user_votes:
                                 votes[user_id_str] = user_votes
                         else:
-                            # Single select: toggle off if same, otherwise set
-                            if votes.get(user_id_str) == option_voted:
-                                del votes[user_id_str]
+                            # Single select: toggle off if clicking the same choice, otherwise switch choice to new option!
+                            if current_val and str(current_val).strip().lower() == option_voted.lower():
+                                pass  # Un-voted
                             else:
                                 votes[user_id_str] = option_voted
                                 
@@ -451,11 +476,28 @@ async def chat_websocket(
             if msg_type == "delete_message":
                 target_msg_id = data.get("message_id")
                 if target_msg_id:
-                    target_msg = db.query(models.Message).filter_by(id=target_msg_id, channel_id=channel_id).first()
+                    target_msg = None
+                    try:
+                        t_uuid = UUID(str(target_msg_id))
+                        target_msg = db.query(models.Message).filter_by(id=t_uuid, channel_id=channel_id).first()
+                    except (ValueError, TypeError, Exception):
+                        pass
+
+                    if not target_msg:
+                        # Fallback: search recent channel messages for matching client_msg_id in metadata
+                        for m_cand in db.query(models.Message).filter(models.Message.channel_id == channel_id).order_by(models.Message.created_at.desc()).limit(40):
+                            m_meta = m_cand.metadata_payload
+                            if isinstance(m_meta, str):
+                                try: m_meta = json.loads(m_meta)
+                                except Exception: m_meta = {}
+                            if isinstance(m_meta, dict) and str(m_meta.get("client_msg_id") or "") == str(target_msg_id):
+                                target_msg = m_cand
+                                break
+
                     if target_msg:
-                        is_sender = (target_msg.sender_id == user.id)
+                        is_sender = (str(target_msg.sender_id) == str(user.id))
                         is_admin = (
-                            membership.role == "admin" or
+                            (membership and membership.role == "admin") or
                             (channel and channel.created_by_id == user.id) or
                             str(getattr(user, "role", "")).upper() in ("ADMIN", "OWNER", "SUPERADMIN")
                         )
@@ -470,15 +512,20 @@ async def chat_websocket(
                             continue
                         
                         target_msg.content = "This message was deleted"
+                        target_msg.type = "text"
                         current_meta = target_msg.metadata_payload or {}
                         if isinstance(current_meta, str):
                             try: current_meta = json.loads(current_meta)
                             except: current_meta = {}
                         current_meta["is_deleted"] = True
                         current_meta["deleted_by"] = user_id_str
+                        current_meta.pop("options", None)
+                        current_meta.pop("poll_options", None)
+                        current_meta.pop("votes", None)
                         target_msg.metadata_payload = current_meta
                         flag_modified(target_msg, 'metadata_payload')
                         db.commit()
+                        db.refresh(target_msg)
                         
                         del_broadcast = {
                             "id": str(target_msg.id),
@@ -1352,6 +1399,85 @@ def delete_channel(
     db.commit()
 
     return {"message": "Chat completely deleted", "channel_id": str(channel_id)}
+
+
+@router.delete("/channels/{channel_id}/messages/{message_id}")
+async def delete_channel_message(
+    channel_id: UUID,
+    message_id: str,
+    user = Depends(auth.get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Deletes a message or poll from a channel for everyone."""
+    membership = db.query(models.ChannelMember).filter_by(
+        channel_id=channel_id, user_id=user.id
+    ).first()
+    if not membership:
+        raise HTTPException(status_code=403, detail="You do not have access to this chat.")
+
+    channel = db.query(models.Channel).filter_by(id=channel_id).first()
+    target_msg = None
+    try:
+        t_uuid = UUID(str(message_id))
+        target_msg = db.query(models.Message).filter_by(id=t_uuid, channel_id=channel_id).first()
+    except (ValueError, TypeError, Exception):
+        pass
+
+    if not target_msg:
+        for m_cand in db.query(models.Message).filter(models.Message.channel_id == channel_id).order_by(models.Message.created_at.desc()).limit(40):
+            m_meta = m_cand.metadata_payload
+            if isinstance(m_meta, str):
+                try: m_meta = json.loads(m_meta)
+                except Exception: m_meta = {}
+            if isinstance(m_meta, dict) and str(m_meta.get("client_msg_id") or "") == str(message_id):
+                target_msg = m_cand
+                break
+
+    if not target_msg:
+        raise HTTPException(status_code=404, detail="Message not found")
+
+    is_sender = (str(target_msg.sender_id) == str(user.id))
+    is_admin = (
+        membership.role == "admin" or
+        (channel and channel.created_by_id == user.id) or
+        str(getattr(user, "role", "")).upper() in ("ADMIN", "OWNER", "SUPERADMIN")
+    )
+    created_dt = target_msg.created_at
+    if created_dt and created_dt.tzinfo is None:
+        created_dt = created_dt.replace(tzinfo=timezone.utc)
+    within_24h = (datetime.now(timezone.utc) - created_dt).total_seconds() <= 86400 if created_dt else False
+
+    if not (is_admin or (is_sender and within_24h)):
+        raise HTTPException(status_code=403, detail="Cannot delete messages older than 24 hours.")
+
+    target_msg.content = "This message was deleted"
+    target_msg.type = "text"
+    current_meta = target_msg.metadata_payload or {}
+    if isinstance(current_meta, str):
+        try: current_meta = json.loads(current_meta)
+        except: current_meta = {}
+    current_meta["is_deleted"] = True
+    current_meta["deleted_by"] = str(user.id)
+    current_meta.pop("options", None)
+    current_meta.pop("poll_options", None)
+    current_meta.pop("votes", None)
+    target_msg.metadata_payload = current_meta
+    flag_modified(target_msg, 'metadata_payload')
+    db.commit()
+    db.refresh(target_msg)
+
+    del_broadcast = {
+        "id": str(target_msg.id),
+        "channel_id": str(channel_id),
+        "type": "message_deleted",
+        "message_id": str(target_msg.id),
+        "content": "This message was deleted"
+    }
+    channel_members = db.query(models.ChannelMember.user_id).filter_by(channel_id=channel_id).all()
+    for member in channel_members:
+        await manager.send_personal_message(del_broadcast, str(member[0]))
+
+    return {"status": "success", "message_id": str(target_msg.id)}
 
 
 @router.delete("/{chat_id}/leave")

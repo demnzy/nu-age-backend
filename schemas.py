@@ -275,6 +275,9 @@ class MaterialResponse(BaseModel):
     title: str
     source_type: str
     created_at: datetime
+    content: Optional[str] = None
+    file_url: Optional[str] = None
+    is_generating: Optional[bool] = False
     
     class Config:
         from_attributes = True
@@ -317,6 +320,7 @@ class JournalMaterialItem(BaseModel):
     created_at: datetime
     order_index: Optional[int] = 0
     content: Optional[str] = None
+    file_url: Optional[str] = None
 
     class Config:
         from_attributes = True

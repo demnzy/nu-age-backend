@@ -1487,7 +1487,8 @@ def get_journal_detail(
                 source_type=m.source_type,
                 created_at=m.created_at,
                 order_index=link.order_index,
-                content=m.content
+                content=m.content,
+                file_url=m.file_url,
             ))
 
     _, fc_count, q_count = _get_journal_counts(db, journal.id, user.id)

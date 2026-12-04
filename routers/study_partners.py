@@ -54,7 +54,8 @@ def _record_partner_study_activity(
     minutes: int,
     questions: int
 ) -> tuple[bool, list]:
-    today = date.today()
+    from services.streak_service import get_today_wat
+    today = get_today_wat()
     yesterday = today - timedelta(days=1)
     is_user_a = (partnership.user_a_id == user_id)
 
@@ -97,10 +98,13 @@ def _record_partner_study_activity(
         streak_incremented = True
 
         milestones_awarded = coin_service.check_and_award_duo_streak_milestones(db, partnership, partnership.duo_streak)
-        coin_service.track_objective_progress(db, user_id, "streak_5_day", partnership.duo_streak, set_absolute=True)
+        actor_user = partnership.user_a if is_user_a else partnership.user_b
+        actor_best = max(getattr(actor_user, "streak", 0) or 0, partnership.duo_streak)
+        coin_service.track_objective_progress(db, user_id, "streak_5_day", actor_best, set_absolute=True)
         partner_user = _get_partner_user(partnership, user_id)
         if partner_user:
-            coin_service.track_objective_progress(db, partner_user.id, "streak_5_day", partnership.duo_streak, set_absolute=True)
+            partner_best = max(getattr(partner_user, "streak", 0) or 0, partnership.duo_streak)
+            coin_service.track_objective_progress(db, partner_user.id, "streak_5_day", partner_best, set_absolute=True)
 
     coin_service.track_objective_progress(db, user_id, "study_time_60m", minutes)
     coin_service.track_objective_progress(db, user_id, "practice_100q", questions)
@@ -221,7 +225,8 @@ def get_active_partnership(
     Duo streak, today's dual check-in progress, and active challenges.
     Supports learners with multiple simultaneous active duo partnerships.
     """
-    today = date.today()
+    from services.streak_service import get_today_wat
+    today = get_today_wat()
     partnerships = db.query(models.StudyPartnership).filter(
         models.StudyPartnership.status == "active",
         or_(
@@ -684,7 +689,8 @@ async def log_partnership_activity(
 
     db.commit()
 
-    today = date.today()
+    from services.streak_service import get_today_wat
+    today = get_today_wat()
     streak_target = min(10, partnership.daily_target_minutes or 10)
     both_studied_today = (
         partnership.user_a_last_study_date == today and
@@ -1711,7 +1717,12 @@ def get_study_leaderboard(
     - 'weekly': Ranked by active study streak and total questions.
     - 'duo_streaks': Top study partnerships ranked by active Duo Streak count.
     """
-    today = date.today()
+    from services.streak_service import get_today_wat, decay_expired_streaks
+    today = get_today_wat()
+    try:
+        decay_expired_streaks(db, commit=True, today_override=today)
+    except Exception:
+        pass
 
     try:
         from services.promo_service import evaluate_rank_badges

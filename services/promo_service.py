@@ -448,6 +448,13 @@ def evaluate_rank_badges(db: Session, force: bool = False):
     seed_default_badges_if_empty(db)
 
     try:
+        from datetime import timedelta
+        from sqlalchemy import or_
+        from services.streak_service import decay_expired_streaks, get_today_wat
+        today_wat = get_today_wat()
+        yesterday_wat = today_wat - timedelta(days=1)
+        decay_expired_streaks(db, commit=False, today_override=today_wat)
+
         # 1. Streak King
         sk_badge = db.query(models.MemberBadge).filter(models.MemberBadge.slug == "streak_king").first()
         if sk_badge:
@@ -470,10 +477,14 @@ def evaluate_rank_badges(db: Session, force: bool = False):
         if dk_badge:
             top_duo = db.query(models.StudyPartnership).filter(
                 models.StudyPartnership.status == "active",
-                models.StudyPartnership.duo_streak > 0
+                models.StudyPartnership.duo_streak > 0,
+                or_(
+                    models.StudyPartnership.last_duo_streak_date.is_(None),
+                    models.StudyPartnership.last_duo_streak_date >= yesterday_wat,
+                ),
             ).order_by(models.StudyPartnership.duo_streak.desc()).first()
             if top_duo:
-                target_ids = {top_duo.user1_id, top_duo.user2_id}
+                target_ids = {top_duo.user_a_id, top_duo.user_b_id}
                 db.query(models.UserBadge).filter(
                     models.UserBadge.badge_id == dk_badge.id,
                     ~models.UserBadge.user_id.in_(target_ids)

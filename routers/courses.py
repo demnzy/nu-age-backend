@@ -651,8 +651,18 @@ def bulk_sync_progress(
 ):
     results = []
     touched_course_ids = set()
+    newly_synced_count = 0
 
     for entry in payload.entries:
+        # Ensure active enrollment exists so composite FK on LessonProgress never fails the batch
+        has_enrollment = db.query(models.Enrollment.course_id).filter(
+            models.Enrollment.course_id == entry.course_id,
+            models.Enrollment.student_id == user.id,
+        ).first() is not None
+        if not has_enrollment:
+            results.append({"lesson_id": str(entry.lesson_id), "status": "skipped_not_found"})
+            continue
+
         existing = db.query(models.LessonProgress).filter(
             models.LessonProgress.lesson_id == entry.lesson_id,
             models.LessonProgress.student_id == user.id,
@@ -674,12 +684,14 @@ def bulk_sync_progress(
             course_id=entry.course_id,
             student_id=user.id,
         ))
+        newly_synced_count += 1
 
         results.append({"lesson_id": str(entry.lesson_id), "status": "synced"})
         touched_course_ids.add(entry.course_id)
 
     db.flush()  # make the LessonProgress writes visible to the recalculation query below
 
+    newly_finished_courses = 0
     # Recalculate Enrollment.progress (and completed_at, if just finished)
     # for every course touched by this sync batch.
     for course_id in touched_course_ids:
@@ -689,56 +701,119 @@ def bulk_sync_progress(
         ).first()
 
         if not enrollment:
-            continue  # shouldn't happen — download requires enrollment — but fail safe
+            continue
 
         total_lessons = (
-            db.query(models.Lesson)
+            db.query(func.count(models.Lesson.id))
             .join(models.Module, models.Lesson.module_id == models.Module.id)
             .filter(models.Module.course_id == course_id)
-            .count()
-        )
+            .scalar()
+        ) or 0
 
-        completed_lessons = db.query(models.LessonProgress).filter(
+        completed_lessons = db.query(func.count(func.distinct(models.LessonProgress.lesson_id))).filter(
             models.LessonProgress.course_id == course_id,
             models.LessonProgress.student_id == user.id,
-        ).count()
+        ).scalar() or 0
+
+        was_already_done = (enrollment.progress or 0.0) >= 99.9 or enrollment.completed_at is not None
 
         if total_lessons > 0:
-            enrollment.progress = round((completed_lessons / total_lessons) * 100, 1)
+            pct = min(100.0, round((completed_lessons / total_lessons) * 100.0, 2))
+            if completed_lessons >= total_lessons or pct >= 99.0:
+                enrollment.progress = 100.0
+            else:
+                enrollment.progress = pct
 
-        if enrollment.progress >= 99.9 and not enrollment.completed_at:
-            # Course just finished via offline sync. Use the latest
-
+        if (enrollment.progress or 0.0) >= 99.9 and not enrollment.completed_at:
             course_entries = [e for e in payload.entries if e.course_id == course_id and e.completed_at]
-            if course_entries:
-                enrollment.completed_at = max(e.completed_at for e in course_entries)
+            parsed_times = []
+            for e in course_entries:
+                try:
+                    dt_val = datetime.fromisoformat(str(e.completed_at).replace("Z", "+00:00"))
+                    parsed_times.append(dt_val)
+                except Exception:
+                    pass
+            enrollment.completed_at = max(parsed_times) if parsed_times else func.now()
+            if not was_already_done:
+                newly_finished_courses += 1
 
         db.flush()
 
-        # Update Playlist Progress if applicable
-        playlists_enrolled = db.query(models.PlaylistEnrollment).join(
-            models.PlaylistCourse, models.PlaylistCourse.playlist_id == models.PlaylistEnrollment.playlist_id
-        ).filter(
-            models.PlaylistEnrollment.student_id == user.id,
-            models.PlaylistCourse.course_id == course_id
-        ).all()
+        # Update Playlist Progress inside a SAVEPOINT using valid composite PK columns
+        try:
+            with db.begin_nested():
+                playlists_enrolled = db.query(models.PlaylistEnrollment).join(
+                    models.PlaylistCourse,
+                    models.PlaylistCourse.playlist_id == models.PlaylistEnrollment.playlist_id,
+                ).filter(
+                    models.PlaylistEnrollment.student_id == user.id,
+                    models.PlaylistCourse.course_id == course_id,
+                ).all()
 
-        for pe in playlists_enrolled:
-            total_c = db.query(func.count(models.PlaylistCourse.id)).filter_by(playlist_id=pe.playlist_id).scalar()
-            completed_c = db.query(func.count(models.Enrollment.id)).join(
-                models.PlaylistCourse, models.PlaylistCourse.course_id == models.Enrollment.course_id
-            ).filter(
-                models.PlaylistCourse.playlist_id == pe.playlist_id,
-                models.Enrollment.student_id == user.id,
-                models.Enrollment.progress >= 99.9
-            ).scalar()
-
-            if total_c > 0:
-                pe.progress = round((completed_c / total_c) * 100, 1)
-                if pe.progress >= 99.9 and not pe.completed_at:
-                    pe.completed_at = func.now()
+                for pe in playlists_enrolled:
+                    p_course_ids = [
+                        r[0] for r in db.query(models.PlaylistCourse.course_id)
+                        .filter(models.PlaylistCourse.playlist_id == pe.playlist_id)
+                        .all()
+                    ]
+                    total_c = len(p_course_ids)
+                    if total_c > 0:
+                        enr_rows = db.query(
+                            models.Enrollment.progress,
+                            models.Enrollment.completed_at,
+                        ).filter(
+                            models.Enrollment.student_id == user.id,
+                            models.Enrollment.course_id.in_(p_course_ids),
+                        ).all()
+                        completed_c = sum(
+                            1 for prog, comp_at in enr_rows
+                            if (prog or 0.0) >= 99.9 or comp_at is not None
+                        )
+                        avg_prog = round(
+                            sum(min(100.0, float(prog or 0.0)) for prog, _ in enr_rows) / total_c,
+                            1,
+                        )
+                        if completed_c >= total_c:
+                            pe.progress = 100.0
+                            if not pe.completed_at:
+                                pe.completed_at = func.now()
+                        else:
+                            pe.progress = avg_prog
+        except Exception as pe_err:
+            print(f"[BULK-SYNC] Warning updating playlist progress for {course_id}: {pe_err}")
 
     db.commit()
+
+    # Post-commit gamification hooks
+    if newly_synced_count > 0:
+        try:
+            from services.streak_service import sync_user_daily_streak
+            sync_user_daily_streak(db, user, commit=True)
+        except Exception:
+            pass
+        try:
+            from routers.study_partners import _record_partner_study_activity
+            active_p = db.query(models.StudyPartnership).filter(
+                models.StudyPartnership.status == "active",
+                or_(
+                    models.StudyPartnership.user_a_id == user.id,
+                    models.StudyPartnership.user_b_id == user.id,
+                ),
+            ).first()
+            if active_p:
+                _record_partner_study_activity(
+                    db, active_p, user.id, minutes=min(30, newly_synced_count * 5), questions=0
+                )
+                db.commit()
+        except Exception:
+            db.rollback()
+
+    if newly_finished_courses > 0:
+        try:
+            from services import coin_service
+            coin_service.record_metric_event(db, user.id, "finish_course", newly_finished_courses)
+        except Exception:
+            pass
 
     return {"results": results}
 

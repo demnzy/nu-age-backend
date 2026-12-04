@@ -305,6 +305,11 @@ def get_discover_org(limit: int = 10, db: Session = Depends(get_db), current_use
 @router.get("/discover/trending", response_model=list[schemas.NetworkUserResponse])
 def get_discover_trending(limit: int = 10, db: Session = Depends(get_db), current_user = Depends(auth.get_current_user)):
     """Finds globally active learners ordered by their study streak."""
+    try:
+        from services.streak_service import decay_expired_streaks
+        decay_expired_streaks(db, commit=True)
+    except Exception:
+        pass
     excluded_ids = get_excluded_user_ids(db, current_user.id)
     
     # Your User model has a 'streak' column, so we use that for trending

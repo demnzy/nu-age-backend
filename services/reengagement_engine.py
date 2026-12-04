@@ -700,6 +700,15 @@ def evaluate_and_dispatch_nudges(
         "dispatched_records": [],
     }
 
+    # Always decay expired streaks across WAT midnight rollovers (even during quiet hours)
+    try:
+        from services.streak_service import decay_expired_streaks, _wat_day_bounds_utc
+        decay_expired_streaks(db, commit=True, today_override=today_wat)
+        today_start_utc, today_end_utc = _wat_day_bounds_utc(today_wat)
+    except Exception:
+        today_start_utc = utc_now.replace(hour=0, minute=0, second=0, microsecond=0)
+        today_end_utc = today_start_utc + timedelta(days=1)
+
     # Quiet Hours Guard: 11:00 PM to 8:30 AM WAT (unless force=True)
     # Emergency notifications (exams closing < 3h, streak reset at midnight) allowed until 11:30 PM (23.5)
     is_quiet_hours = (current_hour_wat >= 23.5 or current_hour_wat < 8.5)
@@ -808,6 +817,20 @@ def evaluate_and_dispatch_nudges(
             if cat_id:
                 user_categories.setdefault(uid, set()).add(cat_id)
 
+        today_lp_users = {
+            r[0]
+            for r in db.query(models.LessonProgress.student_id)
+            .filter(
+                models.LessonProgress.student_id.in_(batch_user_ids),
+                models.LessonProgress.completed_at >= today_start_utc,
+                models.LessonProgress.completed_at < today_end_utc,
+            )
+            .distinct()
+            .all()
+        }
+
+        yesterday_wat = today_wat - timedelta(days=1)
+
         # ── Evaluate each user in the batch ──
         for user in batch_users:
             u_id = user.id
@@ -816,19 +839,30 @@ def evaluate_and_dispatch_nudges(
             u_first = getattr(user, "first_name", "Scholar") or "Scholar"
             u_partnerships = partnerships_by_user.get(u_id, [])
 
-            # Check if user already studied today
-            user_studied_today = False
-            if u_last_login == today_wat:
-                for p in u_partnerships:
-                    if p.user_a_id == u_id and (p.user_a_today_minutes >= 5 or p.user_a_last_study_date == today_wat):
-                        user_studied_today = True
-                        break
-                    elif p.user_b_id == u_id and (p.user_b_today_minutes >= 5 or p.user_b_last_study_date == today_wat):
-                        user_studied_today = True
-                        break
+            # Separate solo check-in from duo study minutes so solo users aren't falsely flagged
+            solo_secured_today = (u_last_login == today_wat) or (u_id in today_lp_users)
+            duo_studied_today = False
+            for p in u_partnerships:
+                if p.user_a_id == u_id and (p.user_a_today_minutes >= 5 or p.user_a_last_study_date == today_wat):
+                    duo_studied_today = True
+                    break
+                elif p.user_b_id == u_id and (p.user_b_today_minutes >= 5 or p.user_b_last_study_date == today_wat):
+                    duo_studied_today = True
+                    break
 
-            max_duo_streak = max([p.duo_streak for p in u_partnerships] + [0])
+            user_studied_today = solo_secured_today and (not u_partnerships or duo_studied_today)
+
+            active_duo_streaks = [
+                (p.duo_streak or 0)
+                for p in u_partnerships
+                if not p.last_duo_streak_date or p.last_duo_streak_date >= yesterday_wat
+            ]
+            max_duo_streak = max(active_duo_streaks + [0])
             effective_streak = max(u_streak, max_duo_streak)
+            streak_at_risk_today = (
+                (u_streak >= 1 and not solo_secured_today)
+                or (max_duo_streak >= 1 and not duo_studied_today)
+            )
 
             # Collection of eligible trigger candidates for this user
             candidates: List[Dict[str, Any]] = []
@@ -881,7 +915,7 @@ def evaluate_and_dispatch_nudges(
             # ─────────────────────────────────────────────────────────────────
             # CANDIDATE: TIER 2 - MIDNIGHT STREAK SAVER
             # ─────────────────────────────────────────────────────────────────
-            if effective_streak >= 1 and not user_studied_today:
+            if streak_at_risk_today:
                 in_evening_window = force or (17.5 <= current_hour_wat <= 23.5)
                 if in_evening_window:
                     hours_to_midnight = max(0.2, 24.0 - current_hour_wat)
@@ -961,7 +995,7 @@ def evaluate_and_dispatch_nudges(
             # ─────────────────────────────────────────────────────────────────
             # CANDIDATE: TIER 4 - DUO PARTNER ACCOUNTABILITY GAP
             # ─────────────────────────────────────────────────────────────────
-            if u_partnerships and not user_studied_today:
+            if u_partnerships and not duo_studied_today:
                 in_duo_window = force or (14.5 <= current_hour_wat <= 22.0)
                 if in_duo_window:
                     duo_candidate = None

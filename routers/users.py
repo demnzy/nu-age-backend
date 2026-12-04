@@ -582,28 +582,9 @@ def user_login(
             status_code=status.HTTP_403_FORBIDDEN, 
             detail=f"Account not verified. Email: {actual_user.email}"
         )
-    # Grab the current time in Nigeria (UTC+1) so streaks reset exactly at midnight local time
-    wat_tz = pytz.timezone('Africa/Lagos')
-    today = datetime.now(wat_tz).date()
-    
-    if actual_user.last_login_date == today:
-        # They already logged in today. Do nothing to the streak.
-        pass 
-    elif actual_user.last_login_date == today - timedelta(days=1):
-        # They logged in yesterday. Increment streak!
-        actual_user.streak += 1
-    else:
-        # They missed yesterday, or this is their very first login. Reset to 1.
-        actual_user.streak = 1
-
-    # Update the last login date to today
-    actual_user.last_login_date = today
-    try:
-        from services import coin_service
-        coin_service.record_metric_event(db, actual_user.id, "login_streak", actual_user.streak or 1, set_absolute=True)
-    except Exception as ex:
-        print(f"[OBJECTIVES] Error tracking login_streak: {ex}")
-    db.commit()
+    # Reconcile daily streak in Nigeria Time (Africa/Lagos, UTC+1)
+    from services.streak_service import sync_user_daily_streak
+    sync_user_daily_streak(db, actual_user, commit=True)
     # -----------------------
 
     # 5. Generate Token
@@ -637,6 +618,13 @@ def refresh_token_endpoint(payload: RefreshRequest, db: Session = Depends(get_db
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Refresh token invalid or expired. Please log in again.",
         )
+
+    # Advance daily streak on background token rotation across calendar days
+    try:
+        from services.streak_service import sync_user_daily_streak
+        sync_user_daily_streak(db, user, commit=True)
+    except Exception:
+        pass
 
     new_access_token = auth.create_access_token({"email": user.email})
 
@@ -857,19 +845,9 @@ async def google_auth_callback(
         if picture and not actual_user.profile_picture_url:
             actual_user.profile_picture_url = picture
 
-        # Streak logic
-        if actual_user.last_login_date == today - timedelta(days=1):
-            actual_user.streak = (actual_user.streak or 0) + 1
-        elif actual_user.last_login_date != today:
-            actual_user.streak = 1
-        actual_user.last_login_date = today
-
-        try:
-            from services import coin_service
-            coin_service.record_metric_event(db, actual_user.id, "login_streak", actual_user.streak or 1, set_absolute=True)
-        except Exception:
-            pass
-
+        # Reconcile daily streak in WAT
+        from services.streak_service import sync_user_daily_streak
+        sync_user_daily_streak(db, actual_user, commit=True)
         db.commit()
     else:
         # 2. Provision new learner
@@ -1048,11 +1026,8 @@ async def exchange_google_token(
         actual_user.is_verified = True
         if picture and not actual_user.profile_picture_url:
             actual_user.profile_picture_url = picture
-        if actual_user.last_login_date == today - timedelta(days=1):
-            actual_user.streak = (actual_user.streak or 0) + 1
-        elif actual_user.last_login_date != today:
-            actual_user.streak = 1
-        actual_user.last_login_date = today
+        from services.streak_service import sync_user_daily_streak
+        sync_user_daily_streak(db, actual_user, commit=True)
         db.commit()
     else:
         first_n = given_name or (full_name.split()[0] if full_name else "Learner")
@@ -1116,6 +1091,11 @@ def get_all_users(name: str | None = Query(None, description="search a user by n
 # Get one user by identifier
 @router.get('/one', response_model=UserProfile)
 def get_one_user(identifier: str | UUID | None= Query(None, description = "get a user by username or id"), db:Session = Depends(get_db)):
+    try:
+        from services.streak_service import decay_expired_streaks
+        decay_expired_streaks(db, commit=True)
+    except Exception:
+        pass
     user = db.query(models.User).filter(or_(models.User.username==identifier, models.User.id==identifier)).first()
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail= "User not found")

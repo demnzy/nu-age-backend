@@ -193,6 +193,12 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
     if not user:
         # If they somehow have a token but were deleted from the DB
         raise credentials_exception 
+
+    try:
+        from services.streak_service import sync_user_daily_streak
+        sync_user_daily_streak(db, user, commit=True)
+    except Exception:
+        pass
         
     return user
 
@@ -210,7 +216,14 @@ def get_current_user_optional(token: Optional[str] = Depends(oauth2_scheme_optio
             headers={"WWW-Authenticate": "Bearer"},
         )
         email = verify_access_token(token, credentials_exception)
-        return db.query(models.User).filter(models.User.email == email).first()
+        user = db.query(models.User).filter(models.User.email == email).first()
+        if user:
+            try:
+                from services.streak_service import sync_user_daily_streak
+                sync_user_daily_streak(db, user, commit=True)
+            except Exception:
+                pass
+        return user
     except Exception:
         return None
 

@@ -422,6 +422,30 @@ def get_my_spaces(
         seen_ids.add(sp.id)
         results.append(_format_space_summary(db, sp, user, user_mem=m, now=now))
 
+    # Also ensure any space created by the current user is always included in My Spaces
+    if (scope or "").lower() != "student_only":
+        created_spaces = (
+            db.query(models.CourseSpace)
+            .filter(models.CourseSpace.created_by == user.id)
+            .options(
+                joinedload(models.CourseSpace.creator),
+                joinedload(models.CourseSpace.courses).joinedload(models.CourseSpaceCourse.course)
+            )
+            .all()
+        )
+        for csp in created_spaces:
+            if csp.id not in seen_ids:
+                seen_ids.add(csp.id)
+                c_mem = db.query(models.CourseSpaceMember).filter(
+                    models.CourseSpaceMember.space_id == csp.id,
+                    models.CourseSpaceMember.user_id == user.id
+                ).first()
+                if not c_mem:
+                    c_mem = models.CourseSpaceMember(space_id=csp.id, user_id=user.id, role="tutor")
+                    db.add(c_mem)
+                    db.commit()
+                results.append(_format_space_summary(db, csp, user, user_mem=c_mem, now=now))
+
     return {"status": "success", "spaces": results}
 
 
@@ -582,8 +606,9 @@ def join_course_space(
         )
         db.add(membership)
     else:
-        # Joining via code or open enrollment activates student status
-        existing_member.role = "student"
+        # Joining via code or open enrollment activates student status if not already staff/creator
+        if existing_member.role not in ("tutor", "manager", "creator") and space.created_by != user.id:
+            existing_member.role = "student"
 
     # Cascading auto-enrollment into all linked courses
     space_courses = db.query(models.CourseSpaceCourse).filter(models.CourseSpaceCourse.space_id == space.id).all()
@@ -641,9 +666,36 @@ def get_space_details(
     is_member = role is not None or is_creator
     is_student = role == "student"
 
-    # Check access permission: public spaces, members, or space managers can view
+    # Safe view for non-members on private spaces (returns basic header for unlock screen)
     if not space.is_open and not (is_member or can_manage):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You must join this Space to view its contents.")
+        creator_name = f"{space.creator.first_name} {space.creator.last_name}".strip() if space.creator else "Instructor"
+        creator_avatar = getattr(space.creator, "profile_picture_url", None) if space.creator else None
+        mem_count = db.query(func.count(models.CourseSpaceMember.id)).filter(models.CourseSpaceMember.space_id == space.id).scalar() or 0
+        return {
+            "status": "success",
+            "space": {
+                "id": str(space.id),
+                "name": space.name,
+                "description": space.description,
+                "code": None,
+                "is_open": False,
+                "banner_url": space.banner_url,
+                "organisation_id": str(space.organisation_id) if space.organisation_id else None,
+                "creator_id": str(space.created_by),
+                "creator_name": creator_name,
+                "creator_avatar": creator_avatar,
+                "role": "guest",
+                "is_member": False,
+                "is_student": False,
+                "is_creator": False,
+                "can_manage": False,
+                "member_count": mem_count,
+                "material_count": 0,
+                "quiz_count": 0,
+                "upcoming_session_count": 0,
+                "courses": [],
+            }
+        }
 
     # Format linked courses with module list, module count & student progress
     courses_data = []
