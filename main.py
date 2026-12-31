@@ -544,7 +544,10 @@ MIGRATION_STATEMENTS = [
     "ALTER TABLE flashcards ADD COLUMN IF NOT EXISTS journal_id UUID REFERENCES journals(id) ON DELETE CASCADE;",
     "CREATE INDEX IF NOT EXISTS ix_flashcards_journal ON flashcards(journal_id);",
     "ALTER TABLE questions ADD COLUMN IF NOT EXISTS journal_id UUID REFERENCES journals(id) ON DELETE CASCADE;",
-    "CREATE INDEX IF NOT EXISTS ix_questions_journal ON questions(journal_id);",
+    "CREATE INDEX IF NOT EXISTS ix_questions_journal ON questions(journal_id);",
+    'ALTER TABLE "Organisations" ADD COLUMN IF NOT EXISTS certificate_config JSONB;',
+    "ALTER TABLE courses ADD COLUMN IF NOT EXISTS certificate_config JSONB;",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ix_enrollments_credential_id_unique ON enrollments(credential_id) WHERE credential_id IS NOT NULL;",
 ]
 
 _ALTER_ADD_COL = re.compile(r"^\s*ALTER\s+TABLE\s+(\w+)\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+(\w+)", re.I)

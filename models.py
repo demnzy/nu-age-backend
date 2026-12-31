@@ -82,6 +82,7 @@ class Organisation(Base):
     plan_id = Column(UUID(as_uuid=True), ForeignKey("plans.id", ondelete="SET NULL"), default="e8b15d94-8a43-4f11-9238-a5c2d6e7f8b9",nullable=True)
     plan_expires_at = Column(DateTime(timezone=True), nullable=True) # Null for lifetime/free plans
     theme_color = Column(String, nullable=True)
+    certificate_config = Column(JSONB, nullable=True)
     # Relationships
     members = relationship("User", secondary="OrganisationMembers", back_populates="organisations")
     owner = relationship("User", foreign_keys=[owner_id], backref="owns")
@@ -155,6 +156,7 @@ class Course(Base):
     chat_id = Column(UUID(as_uuid=True), ForeignKey("channels.id", ondelete="SET NULL", use_alter=True,), nullable=True)
     is_freelance = Column(Boolean, nullable=False, server_default=false())
     auto_certificate = Column(Boolean, nullable=False, server_default="true")
+    certificate_config = Column(JSONB, nullable=True)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
     rating = Column(Float, default=lambda: random.uniform(4.5, 5.0))
     rating_count = Column(Integer, default=1, server_default="1")
