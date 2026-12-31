@@ -83,13 +83,60 @@ async def _synthesize_chat_ai_reply(
     """Generates an academic, grounded AI response for an inline /ai chat query and broadcasts it."""
     from database import SessionLocal
     from services import ai_service
-    from services.subscription_service import record_chat_query_usage
+    from services.subscription_service import (
+        assert_chat_quota_available,
+        record_chat_query_usage,
+    )
     
     db_async = SessionLocal()
     try:
         channel = db_async.query(models.Channel).filter_by(id=channel_id).first()
         chan_title = channel.name if channel and channel.name else "Study Group"
-        
+
+        # Enforce daily Nuru quota for Free plan users (Pro Scholar / Unlimited pass freely)
+        try:
+            assert_chat_quota_available(user_id, db_async)
+        except HTTPException as quota_exc:
+            detail_msg = (
+                quota_exc.detail
+                if isinstance(quota_exc.detail, str)
+                else "You've reached your daily Nuru chat limit (15/15 on the Free plan). Upgrade to Pro Scholar in the Store for unlimited Nuru access."
+            )
+            quota_msg = models.Message(
+                channel_id=channel_id,
+                sender_id=user_id,
+                content=f"**Daily Nuru limit reached** — {detail_msg}",
+                type="ai_response",
+                metadata_payload={
+                    "is_ai": True,
+                    "quota_locked": True,
+                    "prompt": query_text,
+                    "reply_to": {
+                        "id": str(prompt_msg_id),
+                        "sender_name": sender_name,
+                        "snippet": (query_text or "")[:120],
+                    },
+                },
+            )
+            db_async.add(quota_msg)
+            db_async.commit()
+            db_async.refresh(quota_msg)
+            await manager.broadcast_to_channel(
+                str(channel_id),
+                {
+                    "type": "new_message",
+                    "channel_id": str(channel_id),
+                    "id": str(quota_msg.id),
+                    "sender_id": "ai_assistant",
+                    "sender_name": "Nuru",
+                    "content": quota_msg.content,
+                    "msg_type": "ai_response",
+                    "metadata_payload": quota_msg.metadata_payload,
+                    "created_at": quota_msg.created_at.isoformat() if quota_msg.created_at else None,
+                },
+            )
+            return
+
         reply = await ai_service.ask_ai_tutor_response(
             query=query_text,
             course_title=chan_title,

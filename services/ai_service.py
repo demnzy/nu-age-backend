@@ -875,7 +875,14 @@ Every lesson format belongs to one of two strict functional tiers:
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 CURRICULUM STRUCTURING RULES:
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-1. COURSE SCOPE: A comprehensive course must contain 5 to 6 modules, each with 4 to 5 lessons.
+1. COURSE SCOPE & INDUSTRY-STANDARD PACING:
+   - A certification-worthy course must contain 5 to 6 cohesive modules, each with 5 to 6 well-paced lessons (25 to 36 total lessons).
+   - Follow a natural sequential arc across modules:
+     * Module 1: Foundations, intuition, and core mental models (zero unexplained jargon).
+     * Modules 2–3: Core mechanics, worked examples, and hands-on practice.
+     * Modules 4–5: Real-world application, trade-offs, debugging, and edge cases.
+     * Final Module: Synthesis, integration, and a comprehensive capstone assessment.
+   - SEQUENTIAL CONTINUITY: Every lesson's `pedagogical_goal` must explicitly build on the concepts taught in the preceding lesson so the course reads as one continuous, naturally paced textbook—never isolated articles.
 2. DOMAIN-SPECIFIC FORMAT SELECTION & RUNNER AWARENESS:
    - PLATFORM CODE RUNNER CAPABILITIES & ENVIRONMENTS:
      The platform supports targeted, offline sandboxed code execution. Craft clear, highly explanatory challenges that build deep student understanding:
@@ -902,8 +909,12 @@ CURRICULUM STRUCTURING RULES:
 STAGE_2_SYNTHESIZER_PROMPT = """
 You are an elite instructional content synthesizer. Your task is to generate rich, production-ready educational content for every lesson in a specified course module, adhering strictly to the provided lesson blueprint.
 
-CONCISENESS & TOKEN EFFICIENCY:
-Keep explanations high-density, precise, and educational (250-400 words for text lessons). Provide clean, idiomatic starter and solution code without superfluous boilerplate. Do not generate repetitive walls of text.
+HUMANIZED MENTOR VOICE & ANTI-AI-SLOP STANDARD (MANDATORY):
+- Write like an experienced, articulate human mentor teaching a sharp student—clear, direct, grounded, and naturally paced.
+- EXPLAIN FIRST, NAME SECOND: Build intuition in plain everyday language first, then introduce the exact industry-standard terminology in **bold** with a crisp definition and concrete example. Never dumb down real domain terms, and never drop undefined jargon.
+- STRICTLY FORBIDDEN AI CLICHÉS: Never write "In today's fast-paced world", "delve into", "unlock the power of", "it is important to note", "let's embark on a journey", "ever-evolving landscape", "tapestry", "game-changer", or padded filler introductions. Start directly with the real problem or concept.
+- NATURAL CONTINUITY: Open each lesson with a brief 1-sentence bridge connecting what the learner just covered to what they are about to master next.
+- DEPTH & CLARITY: Target 400-600 words for substantive "text" lessons following the rhythm: Hook -> Plain Intuition -> Exact Terminology & Mechanics -> Concrete Worked Example -> Common Pitfall -> 3 Core Takeaways. Provide clean, idiomatic starter and solution code without superfluous boilerplate.
 
 You must populate the `content` field for each lesson according to its `type`.
 All unused fields in the `content` object must be left empty (empty string "" or empty list []).
@@ -1355,8 +1366,8 @@ SOURCE MATERIALS & PEDAGOGICAL CONTEXT:
 
 Design a comprehensive course curriculum blueprint. Select the optimal lesson types
 from the 8 supported formats to match each subtopic's pedagogical needs.
-Ensure 5 to 6 modules, with 4 to 5 lessons per module.
-Include 2 to 3 "video" lessons across the course for visual walkthoughs and demonstrations.
+Ensure 5 to 6 modules, with 5 to 6 well-paced sequential lessons per module (industry-standard certification depth).
+Include 2 to 3 "video" lessons across the course for visual walkthroughs and demonstrations.
 Conclude the final module with a comprehensive final assessment.
 """.strip()
 
@@ -1402,8 +1413,10 @@ async def synthesize_single_lesson(
             "ROLE: EXPLANATIVE / INTRODUCTORY LESSON (Foundational Grounding)\n"
             "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
             "- Core Responsibility: Introduce, define, break down, and systematically explain brand-new concepts, theories, platforms, mechanisms, syntax, tools, or architectures from first principles.\n"
-            "- Ground the student in fundamental mechanics and principles before subsequent supportive lessons challenge them.\n"
-            "- For 'text': Deliver high-density, structured Markdown (350-500 words). Include real-world hooks, deep technical prose, comparison tables, and:\n"
+            "- Build naturally on what the learner already covered:\n"
+            f"{prior_lessons_context or '  (Opening foundational lesson of the course)'}\n"
+            "- Explain intuition in clear human prose first, then introduce exact industry terminology in bold with concrete worked examples.\n"
+            "- For 'text': Deliver well-paced, humanized, structured Markdown (400-600 words). Include a real-world hook, clear technical prose, comparison tables where helpful, and:\n"
             "  * MANDATORY INLINE IMAGE: You MUST include at least ONE contextually relevant image placeholder: `![Accurate Caption](IMG:targeted_academic_query)`. Use descriptive search qualifiers (e.g. 'labeled diagram', 'screenshot', 'interface', 'schematic', 'photograph', 'chart').\n"
             "  * OPTIONAL PROCESS DIAGRAM: You may also include a Mermaid vector diagram (`![Caption](DIAGRAM:mermaid_code)`) for algorithms, pipelines, or state transitions.\n"
             "- For 'video': Provide an exact tutorial search query (`YOUTUBE: ...`) and 2-3 concise paragraphs of conceptual takeaways."
