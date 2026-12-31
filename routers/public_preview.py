@@ -1,7 +1,7 @@
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 import models
 from database import get_db
 
@@ -15,6 +15,9 @@ def get_public_course_preview(course_id: UUID, db: Session = Depends(get_db)):
         .options(
             joinedload(models.Course.organisation),
             joinedload(models.Course.category),
+            joinedload(models.Course.admin),
+            joinedload(models.Course.teacher),
+            selectinload(models.Course.modules).selectinload(models.Module.lessons),
         )
         .filter(models.Course.id == course_id)
         .first()
@@ -22,12 +25,6 @@ def get_public_course_preview(course_id: UUID, db: Session = Depends(get_db)):
     if not course or str(course.public or "false").strip().lower() == "false":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
 
-    modules_count = (
-        db.query(func.count(models.Module.id))
-        .filter(models.Module.course_id == course.id)
-        .scalar()
-        or 0
-    )
     students_count = (
         db.query(func.count(models.Enrollment.student_id))
         .filter(models.Enrollment.course_id == course.id)
@@ -35,23 +32,63 @@ def get_public_course_preview(course_id: UUID, db: Session = Depends(get_db)):
         or 0
     )
 
+    person = course.teacher or course.admin
+    instructor_name = (
+        f"{person.first_name or ''} {person.last_name or ''}".strip()
+        if person
+        else None
+    )
+
+    sorted_modules = sorted(course.modules or [], key=lambda m: m.order_index or 0)
+    modules_payload = [
+        {
+            "id": str(m.id),
+            "title": m.title,
+            "order_index": m.order_index or 0,
+            "lessons": [
+                {
+                    "id": str(ls.id),
+                    "title": ls.title,
+                    "type": ls.type or "text",
+                    "order_index": ls.order_index or 0,
+                }
+                for ls in sorted(m.lessons or [], key=lambda x: x.order_index or 0)
+            ],
+        }
+        for m in sorted_modules
+    ]
+
     return {
         "kind": "course",
         "id": str(course.id),
         "title": course.name,
+        "name": course.name,
         "description": course.description or "",
+        "objectives": list(course.objectives or []),
         "image_url": course.image_url or (course.organisation.logo if course.organisation else None),
         "org_name": course.organisation.name if course.organisation else None,
+        "org_logo": course.organisation.logo if course.organisation else None,
+        "instructor_name": instructor_name or None,
         "category_name": course.category.name if course.category else None,
-        "modules_count": int(modules_count),
+        "modules_count": len(modules_payload),
         "students_count": int(students_count),
         "rating": round(float(course.rating), 1) if course.rating else None,
+        "modules": modules_payload,
     }
 
 
 @router.get("/playlist/{playlist_id}")
 def get_public_playlist_preview(playlist_id: UUID, db: Session = Depends(get_db)):
-    playlist = db.query(models.Playlist).filter(models.Playlist.id == playlist_id).first()
+    playlist = (
+        db.query(models.Playlist)
+        .options(
+            selectinload(models.Playlist.playlist_courses)
+            .joinedload(models.PlaylistCourse.course)
+            .joinedload(models.Course.category),
+        )
+        .filter(models.Playlist.id == playlist_id)
+        .first()
+    )
     if not playlist:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Playlist not found")
 
@@ -62,12 +99,6 @@ def get_public_playlist_preview(playlist_id: UUID, db: Session = Depends(get_db)
         if playlist.org_id
         else None
     )
-    courses_count = (
-        db.query(func.count(models.PlaylistCourse.course_id))
-        .filter(models.PlaylistCourse.playlist_id == playlist.id)
-        .scalar()
-        or 0
-    )
     students_count = (
         db.query(func.count(models.PlaylistEnrollment.id))
         .filter(models.PlaylistEnrollment.playlist_id == playlist.id)
@@ -75,15 +106,35 @@ def get_public_playlist_preview(playlist_id: UUID, db: Session = Depends(get_db)
         or 0
     )
 
+    ordered_pcs = sorted(playlist.playlist_courses or [], key=lambda pc: pc.order_index or 0)
+    courses_payload = []
+    for pc in ordered_pcs:
+        c = pc.course
+        if not c or str(c.public or "false").strip().lower() == "false":
+            continue
+        courses_payload.append(
+            {
+                "id": str(c.id),
+                "name": c.name,
+                "description": c.description or "",
+                "image_url": c.image_url,
+                "category_name": c.category.name if c.category else None,
+                "order_index": pc.order_index or 0,
+            }
+        )
+
     return {
         "kind": "playlist",
         "id": str(playlist.id),
         "title": playlist.name,
+        "name": playlist.name,
         "description": playlist.description or "",
         "image_url": playlist.image_url or (org.logo if org else None),
         "org_name": org.name if org else None,
-        "courses_count": int(courses_count),
+        "org_logo": org.logo if org else None,
+        "courses_count": len(courses_payload),
         "students_count": int(students_count),
+        "courses": courses_payload,
     }
 
 
