@@ -215,6 +215,15 @@ async def register_user(
     else:
         user.role = "Student"
 
+    # Normalize gender cleanly to match Postgres Gender enum ("Male", "Female", "Rather not say")
+    clean_gender = str(user.gender or "").strip().lower()
+    if clean_gender == "male":
+        user.gender = "Male"
+    elif clean_gender == "female":
+        user.gender = "Female"
+    else:
+        user.gender = "Rather not say"
+
     # Check for existing email safely
     # 1. Check if the username is taken by ANYONE ELSE
     existing_username = db.query(models.User).filter(models.User.username == user.username).first()
