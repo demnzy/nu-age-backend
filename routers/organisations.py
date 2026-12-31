@@ -999,7 +999,48 @@ def get_org_students_with_enrollment_status(
 async def get_org_plans(user=Depends(auth.get_current_user), db: Session = Depends(get_db)):
     """
     Returns available organisation plans from the PostgreSQL 'plans' table.
+    Auto-heals any active StoreProduct(category='org_plan') missing a linked Plan row,
+    and excludes plans whose linked StoreProduct has been deactivated by an admin.
     """
+    store_org_plans = (
+        db.query(models.StoreProduct)
+        .filter(models.StoreProduct.category == "org_plan")
+        .all()
+    )
+    dirty = False
+    inactive_plan_ids = set()
+    for sp in store_org_plans:
+        if sp.is_active is False:
+            if sp.plan_id:
+                inactive_plan_ids.add(str(sp.plan_id))
+            continue
+        linked = None
+        if sp.plan_id:
+            try:
+                linked = db.query(models.Plan).filter(models.Plan.id == uuid.UUID(str(sp.plan_id))).first()
+            except ValueError:
+                linked = None
+        if not linked:
+            linked = db.query(models.Plan).filter(models.Plan.name.ilike((sp.name or "").strip())).first()
+        if not linked and sp.name:
+            linked = models.Plan(
+                name=sp.name.strip(),
+                description=sp.description,
+                price=sp.price or 0.0,
+                max_members=sp.org_seats if (sp.org_seats and sp.org_seats > 0) else 50,
+                max_courses=20,
+                features=list(sp.features) if sp.features else [],
+            )
+            db.add(linked)
+            db.flush()
+            sp.plan_id = str(linked.id)
+            dirty = True
+        elif linked and str(sp.plan_id or "") != str(linked.id):
+            sp.plan_id = str(linked.id)
+            dirty = True
+    if dirty:
+        db.commit()
+
     plans = db.query(models.Plan).order_by(models.Plan.price.asc()).all()
     return [
         {
@@ -1012,6 +1053,7 @@ async def get_org_plans(user=Depends(auth.get_current_user), db: Session = Depen
             "features": list(p.features) if p.features else [],
         }
         for p in plans
+        if str(p.id) not in inactive_plan_ids
     ]
 
 

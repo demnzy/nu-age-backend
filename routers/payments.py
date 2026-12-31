@@ -593,6 +593,51 @@ def get_admin_store_products(
     return products
 
 
+def _sync_org_plan_for_store_product(
+    db: Session,
+    name: str,
+    description: Optional[str],
+    price: float,
+    features: Optional[List[str]],
+    org_seats: Optional[int],
+    existing_plan_id: Optional[str] = None,
+) -> models.Plan:
+    """Ensure a StoreProduct with category='org_plan' has a synced row in the PostgreSQL 'plans' table."""
+    plan_obj = None
+    if existing_plan_id:
+        try:
+            plan_obj = db.query(models.Plan).filter(models.Plan.id == uuid.UUID(str(existing_plan_id))).first()
+        except ValueError:
+            pass
+    if not plan_obj:
+        plan_obj = db.query(models.Plan).filter(models.Plan.name.ilike(name.strip())).first()
+
+    feats = list(features) if features else []
+    seats = int(org_seats) if org_seats and int(org_seats) > 0 else (plan_obj.max_members if plan_obj else 50)
+
+    if plan_obj:
+        plan_obj.name = name.strip()
+        if description is not None:
+            plan_obj.description = description
+        plan_obj.price = price
+        if org_seats and int(org_seats) > 0:
+            plan_obj.max_members = int(org_seats)
+        if feats:
+            plan_obj.features = feats
+    else:
+        plan_obj = models.Plan(
+            name=name.strip(),
+            description=description,
+            price=price,
+            max_members=seats,
+            max_courses=20,
+            features=feats,
+        )
+        db.add(plan_obj)
+        db.flush()
+    return plan_obj
+
+
 @router.post("/admin/products")
 def create_store_product(
     payload: StoreProductPayload,
@@ -601,11 +646,25 @@ def create_store_product(
 ):
     """
     Creates a new store product or booster/coin package.
+    Automatically syncs 'org_plan' products into the PostgreSQL 'plans' table.
     """
     prod_id = payload.id.strip() if payload.id else f"prod_{uuid.uuid4().hex[:8]}"
     existing = db.query(models.StoreProduct).filter(models.StoreProduct.id == prod_id).first()
     if existing:
         raise HTTPException(status_code=400, detail=f"Product with ID '{prod_id}' already exists.")
+
+    resolved_plan_id = payload.plan_id
+    if payload.category == "org_plan":
+        synced_plan = _sync_org_plan_for_store_product(
+            db=db,
+            name=payload.name,
+            description=payload.description,
+            price=payload.price,
+            features=payload.features,
+            org_seats=payload.org_seats,
+            existing_plan_id=payload.plan_id,
+        )
+        resolved_plan_id = str(synced_plan.id)
 
     new_prod = models.StoreProduct(
         id=prod_id,
@@ -622,7 +681,7 @@ def create_store_product(
         materials_limit=payload.materials_limit,
         generations_limit=payload.generations_limit,
         exam_quota=payload.exam_quota,
-        plan_id=payload.plan_id,
+        plan_id=resolved_plan_id,
         org_seats=payload.org_seats or 0,
         is_active=payload.is_active if payload.is_active is not None else True,
         display_order=payload.display_order or 0,
@@ -642,10 +701,24 @@ def update_store_product(
 ):
     """
     Updates price, features, bonuses, or active status of a store product.
+    Automatically syncs 'org_plan' products into the PostgreSQL 'plans' table.
     """
     prod = db.query(models.StoreProduct).filter(models.StoreProduct.id == product_id).first()
     if not prod:
         raise HTTPException(status_code=404, detail="Store product not found.")
+
+    resolved_plan_id = payload.plan_id or prod.plan_id
+    if payload.category == "org_plan":
+        synced_plan = _sync_org_plan_for_store_product(
+            db=db,
+            name=payload.name,
+            description=payload.description,
+            price=payload.price,
+            features=payload.features,
+            org_seats=payload.org_seats,
+            existing_plan_id=resolved_plan_id,
+        )
+        resolved_plan_id = str(synced_plan.id)
 
     prod.name = payload.name
     prod.category = payload.category
@@ -660,7 +733,7 @@ def update_store_product(
     prod.materials_limit = payload.materials_limit
     prod.generations_limit = payload.generations_limit
     prod.exam_quota = payload.exam_quota
-    prod.plan_id = payload.plan_id
+    prod.plan_id = resolved_plan_id
     prod.org_seats = payload.org_seats or 0
     if payload.is_active is not None:
         prod.is_active = payload.is_active
@@ -1152,7 +1225,8 @@ def _fulfill_transaction(tx: models.PaymentTransaction, db: Session):
                     previous_plan_id = org.plan_id
                     org.plan_id = target_uuid
                     interval_str = (prod.interval if prod else meta.get("interval")) or "month"
-                    days_valid = 365 if "year" in str(interval_str).lower() else 30
+                    interval_low = str(interval_str).lower()
+                    days_valid = 365 if "year" in interval_low else (90 if "quarter" in interval_low else 30)
                     now = datetime.now(timezone.utc)
                     current_exp = org.plan_expires_at
                     if current_exp:
