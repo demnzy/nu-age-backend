@@ -252,7 +252,7 @@ def get_all_courses(
 
 #Update Course 
 @router.post('/{course_id}/update_settings')
-def change_setting(course_id: UUID, setting: CourseSettings,  db: Session = Depends(get_db), user = Depends(auth.get_current_user)):
+async def change_setting(course_id: UUID, setting: CourseSettings,  db: Session = Depends(get_db), user = Depends(auth.get_current_user)):
     course = db.query(models.Course).filter(models.Course.id == course_id).first()
     if not course:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
@@ -329,6 +329,29 @@ def change_setting(course_id: UUID, setting: CourseSettings,  db: Session = Depe
         course.supervised = setting.supervised
     if setting.auto_certificate is not None:
         course.auto_certificate = setting.auto_certificate
+
+    # Handle Course Cover Photo Replacement (Bunny.net CDN upload or direct URL)
+    if setting.image_bytes and setting.image_filename:
+        try:
+            raw_b64 = setting.image_bytes.split(",")[-1] if "," in setting.image_bytes else setting.image_bytes
+            raw_image_bytes = base64.b64decode(raw_b64)
+            ext = setting.image_filename.rsplit(".", 1)[-1].lower() if "." in setting.image_filename else "jpg"
+            if ext not in ("jpg", "jpeg", "png", "webp", "gif"):
+                ext = "jpg"
+            safe_filename = f"thumbnail_{uuid.uuid4().hex}.{ext}"
+            folder_path = f"courses/{course.id}"
+            cdn_url = await upload_bytes_to_bunny(raw_image_bytes, safe_filename, folder_path)
+            if cdn_url:
+                course.image_url = cdn_url
+        except Exception as img_ex:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Failed to upload course cover photo: {str(img_ex)}"
+            )
+    elif setting.image_url is not None:
+        clean_url = str(setting.image_url).strip()
+        course.image_url = clean_url or None
+
     db.commit()
     db.refresh(course)
     return course

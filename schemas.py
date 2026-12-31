@@ -239,6 +239,9 @@ class CourseSettings(BaseModel):
     public: Optional[str] = None
     category_id: Optional[Union[UUID, str]] = None
     category: Optional[str] = None
+    image_bytes: Optional[str] = None
+    image_filename: Optional[str] = None
+    image_url: Optional[str] = None
 
 # --- Flashcard Schemas ---
 class SRSState(BaseModel):
