@@ -341,6 +341,7 @@ def verify_certificate_public(
 @router.post("/{course_id}/generate")
 async def generate_and_upload_certificate(
     course_id: UUID,
+    regenerate: bool = False,
     user=Depends(auth.get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -368,7 +369,7 @@ async def generate_and_upload_certificate(
             detail="This course is not configured to issue certificates.",
         )
 
-    if enrollment.certificate_url:
+    if enrollment.certificate_url and not regenerate:
         if (enrollment.progress or 0) < 100.0 or not enrollment.completed_at:
             enrollment.progress = 100.0
             if not enrollment.completed_at:
@@ -385,7 +386,7 @@ async def generate_and_upload_certificate(
     org_name = org.name if org else "Nu Age"
     org_logo = (getattr(org, "logo", None) or getattr(org, "logo_url", None) or "") if org else ""
     student_name = f"{user.first_name or ''} {user.last_name or ''}".strip() or "Nu Age Learner"
-    credential_id = f"NU-{str(uuid.uuid4())[:8].upper()}"
+    credential_id = enrollment.credential_id or f"NU-{str(uuid.uuid4())[:8].upper()}"
     verify_url = _build_verify_url(credential_id)
     completion_date = datetime.now().strftime("%B %d, %Y")
 

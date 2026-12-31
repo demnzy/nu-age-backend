@@ -5,6 +5,8 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 import fitz  # PyMuPDF
+import httpx
+from PIL import Image
 
 REQUIRED_PLACEHOLDERS = ["student_name", "course_name", "credential_id"]
 
@@ -375,20 +377,93 @@ def render_certificate_html(config: Dict[str, Any], context: Dict[str, str]) -> 
     return _render_preset_html(preset_id, merged)
 
 
+def _fetch_image_as_png_data_uri(url: str) -> str:
+    """
+    Fetches an external image URL (Bunny CDN, org logo, signature PNG/WebP/JPG)
+    and converts it to an inline PNG data URI so BOTH WeasyPrint and PyMuPDF
+    embed the actual pixels cleanly with zero '[image]' placeholders.
+    """
+    clean = (url or "").strip()
+    if not clean:
+        return ""
+    if clean.startswith("data:image/"):
+        return clean
+    if not (clean.startswith("http://") or clean.startswith("https://")):
+        return ""
+    try:
+        resp = httpx.get(clean, timeout=12.0, follow_redirects=True)
+        if resp.status_code != 200 or not resp.content:
+            return ""
+        content_type = (resp.headers.get("content-type") or "").lower()
+        if "svg" in content_type or clean.lower().endswith(".svg"):
+            b64 = base64.b64encode(resp.content).decode("ascii")
+            return f"data:image/svg+xml;base64,{b64}"
+        img = Image.open(io.BytesIO(resp.content))
+        if img.mode not in ("RGB", "RGBA"):
+            img = img.convert("RGBA")
+        out = io.BytesIO()
+        img.save(out, format="PNG")
+        b64 = base64.b64encode(out.getvalue()).decode("ascii")
+        return f"data:image/png;base64,{b64}"
+    except Exception as ex:
+        print(f"[CERTIFICATE] Could not inline image {clean}: {ex}")
+        return ""
+
+
+def inline_remote_images_in_html(html_str: str) -> str:
+    """Replaces all http(s) <img src="..."> and CSS url(...) references with inline base64 data URIs."""
+    cache: Dict[str, str] = {}
+
+    def _resolve(u: str) -> str:
+        u = html.unescape(u.strip())
+        if u not in cache:
+            cache[u] = _fetch_image_as_png_data_uri(u)
+        return cache[u]
+
+    def _img_sub(m: re.Match) -> str:
+        prefix, quote, url, suffix = m.group(1), m.group(2), m.group(3), m.group(4)
+        inlined = _resolve(url)
+        if not inlined:
+            return f"{prefix}{quote}{quote}{suffix}"
+        return f"{prefix}{quote}{inlined}{quote}{suffix}"
+
+    out = re.sub(
+        r'(<img\b[^>]*?\bsrc\s*=\s*)(["\'])(https?://[^"\']+)\2([^>]*>)',
+        _img_sub,
+        html_str,
+        flags=re.IGNORECASE,
+    )
+
+    def _css_url_sub(m: re.Match) -> str:
+        url = m.group(1).strip().strip('"').strip("'")
+        if not (url.startswith("http://") or url.startswith("https://")):
+            return m.group(0)
+        inlined = _resolve(url)
+        return f"url('{inlined}')" if inlined else "none"
+
+    out = re.sub(r"url\(\s*([^)]+)\s*\)", _css_url_sub, out, flags=re.IGNORECASE)
+    return out
+
+
 def render_html_to_pdf_bytes(html_str: str) -> bytes:
     """
     Renders A4-landscape HTML into vector PDF bytes via WeasyPrint,
+    inlining all remote images first so logos & signatures ALWAYS render,
     with an automatic PyMuPDF Story fallback if native WeasyPrint libs are absent.
     """
+    inlined_html = inline_remote_images_in_html(html_str)
     try:
         from weasyprint import HTML
-        return HTML(string=html_str).write_pdf()
+        return HTML(string=inlined_html).write_pdf()
     except Exception as wp_err:
         print(f"[CERTIFICATE] WeasyPrint unavailable/failed ({wp_err}); using PyMuPDF Story fallback.")
+        # Normalize fixed mm widths for PyMuPDF Story so nothing clips off the right edge
+        fallback_html = re.sub(r"width\s*:\s*297mm\s*;?", "width: 100%;", inlined_html, flags=re.IGNORECASE)
+        fallback_html = re.sub(r"height\s*:\s*210mm\s*;?", "", fallback_html, flags=re.IGNORECASE)
         buf = io.BytesIO()
         writer = fitz.DocumentWriter(buf)
         mediabox = fitz.paper_rect("a4-l")
-        story = fitz.Story(html=html_str)
+        story = fitz.Story(html=fallback_html)
         more = 1
         while more:
             dev = writer.begin_page(mediabox)
