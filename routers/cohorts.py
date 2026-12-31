@@ -1,4 +1,5 @@
 import io
+import re
 import csv
 import uuid
 from datetime import datetime, timezone
@@ -6,7 +7,7 @@ from typing import List, Optional
 from pydantic import BaseModel, Field
 
 import pandas as pd
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Response
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Response
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
@@ -1243,6 +1244,207 @@ async def upload_exam_questions(
         "message": f"Successfully imported {imported_count} questions.",
         "imported_count": imported_count,
         "errors": errors[:20],
+    }
+
+
+@router.post("/{cohort_id}/exams/{exam_id}/ai-draft-questions")
+async def ai_draft_exam_questions(
+    org_id: uuid.UUID,
+    cohort_id: uuid.UUID,
+    exam_id: uuid.UUID,
+    file: Optional[UploadFile] = File(None),
+    prompt: Optional[str] = Form(None),
+    mode: str = Form("auto"),
+    question_count: int = Form(10),
+    difficulty: str = Form("medium"),
+    points: float = Form(1.0),
+    db: Session = Depends(get_db),
+    user=Depends(auth.get_current_user),
+):
+    """
+    Draft or extract cohort exam questions using Nuru AI from an uploaded document
+    (PDF, DOCX, TXT, MD, or Image) and/or a topic/syllabus prompt.
+    """
+    _require_org_admin_or_teacher(db, org_id, user.id)
+
+    exam = db.query(models.CohortExam).filter_by(id=exam_id, cohort_id=cohort_id).first()
+    if not exam:
+        raise HTTPException(status_code=404, detail="Exam not found.")
+
+    from services.cbt_parser_service import (
+        parse_past_questions_with_ai,
+        parse_past_questions_from_image_with_ai,
+        generate_cbt_questions_from_material_with_ai,
+    )
+
+    q_count = max(1, min(50, int(question_count or 10)))
+    pts_val = max(0.5, float(points or 1.0))
+    subject = (exam.title or "Cohort Exam").strip()
+    extracted_questions = []
+    content_text = (prompt or "").strip()
+
+    if file and file.filename:
+        filename = file.filename.lower()
+        file_bytes = await file.read()
+        is_img = any(filename.endswith(ext) for ext in (".png", ".jpg", ".jpeg", ".webp"))
+
+        if is_img:
+            mime = "image/png" if filename.endswith(".png") else "image/jpeg"
+            parsed = await parse_past_questions_from_image_with_ai(
+                image_bytes=file_bytes,
+                mime_type=mime,
+                subject=subject,
+                exam_type="Cohort Exam",
+                exam_year=None,
+            )
+            extracted_questions = list(parsed.questions or [])
+        elif filename.endswith(".pdf"):
+            try:
+                import fitz
+                doc = fitz.open(stream=file_bytes, filetype="pdf")
+                pdf_text = "\n".join(p.get_text() for p in doc)
+                if len(pdf_text.strip()) < 30 and len(doc) > 0:
+                    max_pages = min(len(doc), 15)
+                    for page_idx in range(max_pages):
+                        try:
+                            pix = doc[page_idx].get_pixmap(dpi=150)
+                            p_parsed = await parse_past_questions_from_image_with_ai(
+                                image_bytes=pix.tobytes("png"),
+                                mime_type="image/png",
+                                subject=subject,
+                                exam_type="Cohort Exam",
+                                exam_year=None,
+                            )
+                            if p_parsed.questions:
+                                extracted_questions.extend(p_parsed.questions)
+                        except Exception:
+                            pass
+                else:
+                    content_text = f"{content_text}\n\n{pdf_text}".strip() if content_text else pdf_text.strip()
+                doc.close()
+            except Exception as e:
+                raise HTTPException(status_code=400, detail=f"Failed to extract text from PDF: {e}")
+        elif filename.endswith(".docx"):
+            try:
+                import zipfile
+                import xml.etree.ElementTree as ET
+                with zipfile.ZipFile(io.BytesIO(file_bytes)) as z:
+                    xml_content = z.read("word/document.xml")
+                    tree = ET.fromstring(xml_content)
+                    chunks = []
+                    for elem in tree.iter():
+                        if elem.tag.endswith("}t") and elem.text:
+                            chunks.append(elem.text)
+                        elif elem.tag.endswith("}p"):
+                            chunks.append("\n")
+                    doc_text = "".join(chunks).strip()
+                    content_text = f"{content_text}\n\n{doc_text}".strip() if content_text else doc_text
+            except Exception as e:
+                raise HTTPException(status_code=400, detail=f"Failed to extract text from DOCX: {e}")
+        else:
+            raw_txt = file_bytes.decode("utf-8", errors="ignore").strip()
+            content_text = f"{content_text}\n\n{raw_txt}".strip() if content_text else raw_txt
+
+    if not extracted_questions:
+        if len(content_text) < 5:
+            raise HTTPException(
+                status_code=400,
+                detail="Please upload a document or provide a topic/notes prompt for Nuru to draft questions.",
+            )
+        mode_clean = (mode or "auto").lower().strip()
+        if mode_clean == "generate":
+            parsed = await generate_cbt_questions_from_material_with_ai(
+                raw_text=content_text,
+                subject=subject,
+                exam_type="Cohort Exam",
+                question_count=q_count,
+                difficulty=difficulty or "medium",
+            )
+        elif mode_clean == "extract":
+            parsed = await parse_past_questions_with_ai(
+                raw_text=content_text,
+                subject=subject,
+                exam_type="Cohort Exam",
+                exam_year=None,
+            )
+            if not parsed.questions:
+                parsed = await generate_cbt_questions_from_material_with_ai(
+                    raw_text=content_text,
+                    subject=subject,
+                    exam_type="Cohort Exam",
+                    question_count=q_count,
+                    difficulty=difficulty or "medium",
+                )
+        else:
+            has_option_markers = bool(re.search(r"(?m)^\s*\(?[A-Da-d][\.\)\]\:\-]\s+.+", content_text))
+            if has_option_markers:
+                parsed = await parse_past_questions_with_ai(
+                    raw_text=content_text,
+                    subject=subject,
+                    exam_type="Cohort Exam",
+                    exam_year=None,
+                )
+                if not parsed.questions:
+                    parsed = await generate_cbt_questions_from_material_with_ai(
+                        raw_text=content_text,
+                        subject=subject,
+                        exam_type="Cohort Exam",
+                        question_count=q_count,
+                        difficulty=difficulty or "medium",
+                    )
+            else:
+                parsed = await generate_cbt_questions_from_material_with_ai(
+                    raw_text=content_text,
+                    subject=subject,
+                    exam_type="Cohort Exam",
+                    question_count=q_count,
+                    difficulty=difficulty or "medium",
+                )
+        extracted_questions = list(parsed.questions or [])
+
+    if not extracted_questions:
+        raise HTTPException(
+            status_code=422,
+            detail="Nuru could not draft any valid multiple-choice questions from that input. Try adding more detail or uploading a clearer document.",
+        )
+
+    current_order = (
+        db.query(func.max(models.CohortExamQuestion.order_index))
+        .filter_by(exam_id=exam_id)
+        .scalar()
+        or 0
+    )
+
+    imported_count = 0
+    for q in extracted_questions[:q_count]:
+        q_text = str(getattr(q, "question_text", "") or "").strip()
+        opts = [str(o).strip() for o in (getattr(q, "options", []) or []) if str(o).strip()]
+        if not q_text or len(opts) < 2:
+            continue
+        ans_idx = int(getattr(q, "answer_index", 0) or 0)
+        if ans_idx < 0 or ans_idx >= len(opts):
+            ans_idx = 0
+        expl = str(getattr(q, "explanation", "") or "").strip() or None
+        current_order += 1
+        db.add(
+            models.CohortExamQuestion(
+                exam_id=exam_id,
+                scenario_text=None,
+                question_text=q_text,
+                options=opts,
+                correct_index=ans_idx,
+                explanation=expl,
+                points=pts_val,
+                order_index=current_order,
+            )
+        )
+        imported_count += 1
+
+    db.commit()
+
+    return {
+        "message": f"Nuru drafted and added {imported_count} question(s) to this exam.",
+        "imported_count": imported_count,
     }
 
 
