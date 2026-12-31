@@ -284,13 +284,16 @@ def join_organization(
             status_code=status.HTTP_404_NOT_FOUND, 
             detail="User not found."
         )
-    # 3. Create the Membership
-    # Note: If your OrganisationMember model requires additional fields 
-    # (like role="student" or joined_at), add them here!
+    # 3. Create the Membership (respecting Teacher vs Student role accurately)
+    raw_role = getattr(user.role, "value", user.role)
+    member_role = str(raw_role or "student").strip().lower()
+    if member_role not in ("student", "teacher"):
+        member_role = "student"
+
     new_member = models.OrganisationMember(
         organisation_id=org_id,
         user_id=user_id,
-        role= str(user.role).lower() if user.role in ["student", "teacher"] else "student"  # Default to student if role is unexpected
+        role=member_role,
     )
     
     db.add(new_member)
