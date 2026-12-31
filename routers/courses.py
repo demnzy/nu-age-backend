@@ -4,7 +4,7 @@ from database import get_db
 from sqlalchemy.orm import Session, joinedload, selectinload
 from sqlalchemy.exc import IntegrityError
 from services.bunny_service import upload_audio_to_bunny
-from sqlalchemy import or_
+from sqlalchemy import and_, or_
 from database import Settings
 import models
 from services import utils, auth
@@ -187,7 +187,7 @@ async def create_course(
 #Get all courses
 from fastapi import Query, Depends
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import or_
+from sqlalchemy import and_, or_
 from uuid import UUID
 import models
 
@@ -220,14 +220,53 @@ def get_all_courses(
     if org:
         query = query.filter(models.Course.org_id == org)
     
-    if is_public == "organisation":
-        user_org_ids = [org.id for org in user.organisations]
-        query = query.filter(
-            models.Course.public == "organisation",
-            models.Course.org_id.in_(user_org_ids)
-        )
-    elif is_public is not None:
-        query = query.filter(models.Course.public == is_public)
+    user_org_ids = list(
+        {o.id for o in (getattr(user, "organisations", None) or [])}
+        | {o.id for o in (getattr(user, "owns", None) or [])}
+    )
+
+    if is_public is not None:
+        is_public_norm = str(is_public).strip().lower()
+        if is_public_norm == "organisation":
+            if not user_org_ids:
+                return []
+            query = query.filter(
+                func.lower(models.Course.public) == "organisation",
+                models.Course.org_id.in_(user_org_ids)
+            )
+        elif is_public_norm == "true":
+            query = query.filter(func.lower(models.Course.public) == "true")
+        elif is_public_norm == "false":
+            draft_access = [
+                models.Course.admin_id == user.id,
+                models.Course.teacher_id == user.id,
+            ]
+            if user_org_ids:
+                draft_access.append(models.Course.org_id.in_(user_org_ids))
+            query = query.filter(
+                func.lower(models.Course.public) == "false",
+                or_(*draft_access)
+            )
+        else:
+            query = query.filter(func.lower(models.Course.public) == is_public_norm)
+    elif id is None and progress is None:
+        # Never leak draft or private-org courses from other organisations in general listings/searches
+        if org is not None and org in user_org_ids:
+            pass  # Org member/owner viewing their own org's course list (including drafts)
+        else:
+            vis_clauses = [
+                func.lower(models.Course.public) == "true",
+                models.Course.admin_id == user.id,
+                models.Course.teacher_id == user.id,
+            ]
+            if user_org_ids:
+                vis_clauses.append(
+                    and_(
+                        func.lower(models.Course.public) == "organisation",
+                        models.Course.org_id.in_(user_org_ids),
+                    )
+                )
+            query = query.filter(or_(*vis_clauses))
         
     if id:
         query = query.filter(models.Course.id == id)

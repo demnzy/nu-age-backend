@@ -19,7 +19,7 @@ def get_public_course_preview(course_id: UUID, db: Session = Depends(get_db)):
         .filter(models.Course.id == course_id)
         .first()
     )
-    if not course:
+    if not course or str(course.public or "false").strip().lower() == "false":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
 
     modules_count = (
