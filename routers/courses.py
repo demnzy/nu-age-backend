@@ -296,16 +296,13 @@ async def change_setting(course_id: UUID, setting: CourseSettings,  db: Session 
     if not course:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
     
-    # Permission verification
-    # Allow:
-    # 1. System Admins
+    # Permission verification (strictly scoped to THIS course and THIS organisation):
+    # 1. Platform superuser
     # 2. Course creator/admin
-    # 3. Assigned Teacher
-    # 4. Organisation owner
-    # 5. Organisation members who are Admin / Teacher / Instructor
+    # 3. Assigned teacher of this specific course
+    # 4. Owner or Org Admin of this course's organisation
     has_permission = False
-    user_role_str = str(getattr(user, "role", "")).lower()
-    if user_role_str in ["admin", "superadmin", "roles.admin"]:
+    if getattr(user, "is_superuser", False):
         has_permission = True
     elif str(user.id) == str(course.admin_id):
         has_permission = True
@@ -320,7 +317,7 @@ async def change_setting(course_id: UUID, setting: CourseSettings,  db: Session 
                 models.OrganisationMember.organisation_id == course.org_id,
                 models.OrganisationMember.user_id == user.id
             ).first()
-            if org_member and str(org_member.role).lower() in ["admin", "owner", "teacher", "instructor"]:
+            if org_member and str(org_member.role).lower() in ["admin", "owner"]:
                 has_permission = True
 
     if not has_permission:

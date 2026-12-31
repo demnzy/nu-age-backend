@@ -768,16 +768,25 @@ async def get_joined_organisations(
     Returns a list of all organizations the current user is a member of,
     excluding any organizations they own.
     """
-    joined_orgs = db.query(models.Organisation).join(
-        models.OrganisationMember,
-        models.Organisation.id == models.OrganisationMember.organisation_id
-    ).filter(
-        models.OrganisationMember.user_id == user.id,
-        models.Organisation.owner_id != user.id  # Strictly exclude orgs they own
-    ).all()
+    rows = (
+        db.query(models.Organisation, models.OrganisationMember.role)
+        .options(joinedload(models.Organisation.plan))
+        .join(
+            models.OrganisationMember,
+            models.Organisation.id == models.OrganisationMember.organisation_id,
+        )
+        .filter(
+            models.OrganisationMember.user_id == user.id,
+            models.Organisation.owner_id != user.id,  # Strictly exclude orgs they own
+        )
+        .all()
+    )
 
-    if not joined_orgs:
+    if not rows:
         return []
+
+    joined_orgs = [r[0] for r in rows]
+    my_roles = {r[0].id: str(r[1] or "student").lower() for r in rows}
 
     org_ids = [org.id for org in joined_orgs]
 
@@ -841,6 +850,16 @@ async def get_joined_organisations(
         org_data["courses"] = course_counts.get(org.id, 0)
         org_data["staff"] = staff_counts.get(org.id, 0)
         org_data["students"] = student_counts.get(org.id, 0)
+        org_data["my_role"] = my_roles.get(org.id, "student")
+        org_data["role"] = my_roles.get(org.id, "student")
+        if org.plan:
+            org_data["plan"] = {
+                "id": str(org.plan.id),
+                "name": org.plan.name,
+                "price": org.plan.price,
+                "max_members": org.plan.max_members,
+                "max_courses": org.plan.max_courses,
+            }
 
         result.append(org_data)
 
