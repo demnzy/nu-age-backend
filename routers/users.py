@@ -437,7 +437,7 @@ def send_general_welcome_email(email: str, first_name: str = "there"):
         <div class="email-card">
 
           <div class="banner">
-            <img src="https://nu-age-cdn.b-cdn.net/logos/Nu%20logo%20only.jpeg" alt="Nu-age Banner" />
+            <img src="https://learn.nu-age.com.ng/og-preview.jpg" alt="Nu Age Banner" />
           </div>
 
           <div class="header-strip">
