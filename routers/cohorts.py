@@ -1373,6 +1373,8 @@ def start_or_resume_exam(
         "show_immediate_results": exam.show_immediate_results,
         "is_resumed": is_resumed,
         "is_in_progress": is_resumed,
+        "violations_count": active_sub.violations_count or 0,
+        "violation_log": active_sub.violation_log or [],
         "session_token": active_sub.session_token,
         "questions": questions_payload,
     }
