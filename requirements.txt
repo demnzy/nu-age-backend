@@ -185,3 +185,4 @@ instructor
 openpyxl>=3.1.2
 sendkit
 boto3
+segno
