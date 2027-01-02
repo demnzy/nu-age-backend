@@ -138,6 +138,12 @@ def _window_label(hour: int) -> str:
     return "late nights"
 
 
+def _singular_day(wd: Optional[str]) -> Optional[str]:
+    if not wd:
+        return wd
+    return wd[:-1] if wd.endswith("s") else wd
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # 2. HUMANIZED REFLECTION BUILDER
 # ─────────────────────────────────────────────────────────────────────────────
@@ -184,7 +190,7 @@ def _build_humanized_reflection(
     if active_days >= 2 and peak_weekday and peak_window:
         sentences.append(
             f"You showed up on {active_days} different days in {month_name}, "
-            f"doing your most consistent work on {peak_weekday} {peak_window}."
+            f"doing your most consistent work on {_singular_day(peak_weekday)} {peak_window}."
         )
     elif active_days == 1:
         sentences.append(f"You carved out study time in {month_name} and got the ball rolling.")
@@ -802,7 +808,7 @@ def render_monthly_recap_chart_png(recap: Dict[str, Any]) -> bytes:
     peak_wd = recap.get("peak_weekday")
     peak_win = recap.get("peak_window")
     caption = (
-        f"Peak study window: {peak_wd} {peak_win}"
+        f"Peak study window: {_singular_day(peak_wd)} {peak_win}"
         if peak_wd and peak_win
         else "Keep showing up — every session builds momentum"
     )
