@@ -1943,7 +1943,7 @@ def test_trigger_objective_notification(
         db=db,
         recipient_user_ids=[current_admin.id],
         title=f"🏆 Objective Completed: {obj.title}!",
-        body=f"You completed '{obj.title}'! Tap to claim your +{obj.coin_reward} Nu-Coins reward.",
+        body=f"You completed '{obj.title}'! Tap to claim your +{obj.coin_reward} Nu Credits reward.",
         category="objective_completed",
         collapse_id=test_collapse,
         data_payload={

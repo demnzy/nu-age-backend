@@ -72,7 +72,7 @@ def init_new_user_wallet(db: Session, user_id: uuid.UUID, starting_balance: int 
             category="welcome_bonus",
             source_type="signup",
             reference_id="initial_signup_bonus",
-            description=f"Welcome bonus (+{starting_balance} Nu-Coins)",
+            description=f"Welcome bonus (+{starting_balance} Nu Credits)",
         )
         db.add(tx)
 
@@ -134,7 +134,7 @@ def grant_coins(
         category=category,
         source_type=source_type,
         reference_id=str(reference_id) if reference_id else None,
-        description=description or f"Earned +{amount} Nu-Coins ({category})",
+        description=description or f"Earned +{amount} Nu Credits ({category})",
     )
     db.add(tx)
 
@@ -181,7 +181,7 @@ def spend_coins(
 
     curr = cb.balance
     if curr < amount:
-        return False, curr, f"Insufficient Nu-Coins balance ({curr} available, {amount} required)."
+        return False, curr, f"Insufficient Nu Credits balance ({curr} available, {amount} required)."
 
     new_balance = curr - amount
     cb.balance = new_balance
@@ -194,7 +194,7 @@ def spend_coins(
         category=category,
         source_type=source_type,
         reference_id=str(reference_id) if reference_id else None,
-        description=description or f"Spent {amount} Nu-Coins ({category})",
+        description=description or f"Spent {amount} Nu Credits ({category})",
     )
     db.add(tx)
 
@@ -318,7 +318,7 @@ def record_metric_event(
                     db=db,
                     recipient_user_ids=[user_id],
                     title=f"🏆 Objective Completed: {obj.title}!",
-                    body=f"You completed '{obj.title}'! Tap to claim your +{obj.coin_reward} Nu-Coins reward.",
+                    body=f"You completed '{obj.title}'! Tap to claim your +{obj.coin_reward} Nu Credits reward.",
                     category="objective_completed",
                     collapse_id=f"obj_{obj.code}_{user_id}",
                     data_payload={
@@ -408,7 +408,7 @@ def track_objective_progress(
                 db=db,
                 recipient_user_ids=[user_id],
                 title=f"🏆 Objective Completed: {obj.title}!",
-                body=f"You completed '{obj.title}'! Tap to claim your +{obj.coin_reward} Nu-Coins reward.",
+                body=f"You completed '{obj.title}'! Tap to claim your +{obj.coin_reward} Nu Credits reward.",
                 category="objective_completed",
                 collapse_id=f"obj_{obj.code}_{user_id}",
                 data_payload={
@@ -503,7 +503,7 @@ def claim_objective_reward(
         print(f"[coin_service] Error updating user_notifications claimed status: {ex}")
 
     db.commit()
-    msg = f"Successfully claimed +{obj.coin_reward} Nu-Coins!"
+    msg = f"Successfully claimed +{obj.coin_reward} Nu Credits!"
     if badge_awarded_name:
         msg += f" and unlocked '{badge_awarded_name}' badge!"
     return True, obj.coin_reward, msg

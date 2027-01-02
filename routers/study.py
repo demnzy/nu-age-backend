@@ -387,7 +387,7 @@ async def import_youtube_material(
                     "free_used": sub.generations_used,
                     "free_limit": plan_limit,
                     "bonus_generations": 0,
-                    "message": "You're out of monthly generation quota. Exchange Nu-Coins for AI generation credits in the Store or top up.",
+                    "message": "You're out of monthly generation quota. Exchange Nu Credits for AI generation credits in the Store or top up.",
                 }
             )
     else:
@@ -938,7 +938,7 @@ async def generate_study_content(
                         "free_used": sub.generations_used,
                         "free_limit": plan_gen_limit,
                         "bonus_generations": 0,
-                        "message": "Your subscription has expired. Renew your plan or exchange Nu-Coins for AI generation credits in the Store.",
+                        "message": "Your subscription has expired. Renew your plan or exchange Nu Credits for AI generation credits in the Store.",
                     }
                 )
             raise HTTPException(
@@ -948,7 +948,7 @@ async def generate_study_content(
                     "free_used": sub.generations_used,
                     "free_limit": plan_gen_limit,
                     "bonus_generations": 0,
-                    "message": "You're out of monthly generation quota. Exchange Nu-Coins for AI generation credits in the Store or top up.",
+                    "message": "You're out of monthly generation quota. Exchange Nu Credits for AI generation credits in the Store or top up.",
                 }
             )
     else:

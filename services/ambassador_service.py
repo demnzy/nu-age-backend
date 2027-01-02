@@ -208,8 +208,8 @@ def _build_ambassador_invite_html(email: str, university: str, accept_link: str,
               <p>Your unique code for students at {university} with custom discounts and bonus study packs.</p>
             </div>
             <div class="perk-item">
-              <strong>💰 Nu-Coin Commissions &amp; AI Credits</strong>
-              <p>Earn Nu-Coins and AI credits directly to your account for student sign-ups, course redemptions, and active study groups.</p>
+              <strong>Nu Credits Commissions &amp; AI Generations</strong>
+              <p>Earn Nu Credits and AI generation credits directly to your account for student sign-ups, course redemptions, and active study groups.</p>
             </div>
             <div class="perk-item">
               <strong>🤝 Direct Mentorship &amp; Executive Network</strong>

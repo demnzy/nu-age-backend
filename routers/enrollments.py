@@ -117,6 +117,34 @@ def get_enrolled(id: UUID, db: Session = Depends(get_db)):
         return {"detail": "No students are enrolled in this course"}
     return enrollments           
 
+def _estimate_lesson_minutes(lesson_type: str, content) -> int:
+    t = (lesson_type or "text").lower()
+    if t == "video":
+        return 5
+    if t == "code_lab":
+        return 5
+    if t == "assessment":
+        if isinstance(content, dict) and isinstance(content.get("questions"), list):
+            return max(2, min(8, len(content["questions"])))
+        return 4
+    if t == "cards":
+        if isinstance(content, dict) and isinstance(content.get("cards"), list):
+            return max(2, min(6, (len(content["cards"]) + 2) // 3))
+        return 3
+    if t in ("stepper", "steps", "scenario", "sequencer", "cloze"):
+        return 3
+    # Reading / text: ~200 words per minute
+    text_str = ""
+    if isinstance(content, str):
+        text_str = content
+    elif isinstance(content, dict):
+        text_str = str(content.get("text") or content.get("body") or content.get("markdown") or "")
+    words = len(text_str.split())
+    if words <= 0:
+        return 3
+    return max(2, min(10, round(words / 190)))
+
+
 @router.get('/courses/enrolled', response_model=List[CourseOut])
 def get_enrolled_student(id: UUID = Query(None), user=Depends(auth.get_current_user), db: Session = Depends(get_db)):
     target_user_id = id if id else user.id
@@ -131,10 +159,63 @@ def get_enrolled_student(id: UUID = Query(None), user=Depends(auth.get_current_u
     if not enrollments:
         return []
 
+    course_ids = [e.course_id for e in enrollments if e.course is not None]
+
+    # Batch-load ordered lessons & completed lesson IDs across all enrolled courses (zero N+1)
+    lessons_by_course: dict[UUID, list[models.Lesson]] = {}
+    completed_by_course: dict[UUID, set[UUID]] = {}
+
+    if course_ids:
+        lesson_rows = (
+            db.query(models.Module.course_id, models.Lesson)
+            .join(models.Lesson, models.Lesson.module_id == models.Module.id)
+            .filter(models.Module.course_id.in_(course_ids))
+            .order_by(
+                models.Module.course_id,
+                models.Module.order_index.asc(),
+                models.Lesson.order_index.asc(),
+            )
+            .all()
+        )
+        for c_id, les in lesson_rows:
+            lessons_by_course.setdefault(c_id, []).append(les)
+
+        done_rows = (
+            db.query(models.LessonProgress.course_id, models.LessonProgress.lesson_id)
+            .filter(
+                models.LessonProgress.student_id == target_user_id,
+                models.LessonProgress.course_id.in_(course_ids),
+            )
+            .all()
+        )
+        for c_id, l_id in done_rows:
+            completed_by_course.setdefault(c_id, set()).add(l_id)
+
     enrolled_courses = []
     for enrollment in enrollments:
         course_obj = enrollment.course
-        course_obj.progress = enrollment.progress 
+        if not course_obj:
+            continue
+        c_lessons = lessons_by_course.get(course_obj.id, [])
+        done_ids = completed_by_course.get(course_obj.id, set())
+
+        total_l = len(c_lessons)
+        done_l = sum(1 for l in c_lessons if l.id in done_ids)
+        next_l = next((l for l in c_lessons if l.id not in done_ids), None)
+
+        course_obj.progress = (
+            round((done_l / total_l) * 100.0, 1)
+            if total_l > 0 and (enrollment.progress is None or done_l > 0)
+            else (enrollment.progress or 0.0)
+        )
+        course_obj.total_lessons = total_l
+        course_obj.completed_lessons = done_l
+        course_obj.next_lesson_id = str(next_l.id) if next_l else None
+        course_obj.next_lesson_title = next_l.title if next_l else None
+        course_obj.next_lesson_type = next_l.type if next_l else None
+        course_obj.next_lesson_minutes = (
+            _estimate_lesson_minutes(next_l.type, next_l.content) if next_l else None
+        )
         enrolled_courses.append(course_obj)
 
     return enrolled_courses       

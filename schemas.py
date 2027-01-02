@@ -192,6 +192,12 @@ class CourseOut(BaseModel):
     auto_certificate: bool
     total_modules: Optional[int] = 0
     total_students: Optional[int] = 0
+    completed_lessons: Optional[int] = 0
+    total_lessons: Optional[int] = 0
+    next_lesson_id: Optional[str] = None
+    next_lesson_title: Optional[str] = None
+    next_lesson_type: Optional[str] = None
+    next_lesson_minutes: Optional[int] = None
 
     class Config:
         from_attributes = True

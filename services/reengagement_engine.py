@@ -216,19 +216,19 @@ TIER_7_LEADERBOARD_SHIFT_COPY = [
 TIER_8_OBJECTIVE_QUEST_COPY = [
     {
         "title": "🎯 Quest almost complete, {name}!",
-        "body": "You're only {remaining} {unit} away from finishing '{quest_title}'! Jump in now to claim your {coins} Nu-Coins 💰",
+        "body": "You're only {remaining} {unit} away from finishing '{quest_title}'! Jump in now to claim your {coins} Nu Credits ⚡",
     },
     {
         "title": "So close to your bonus! ⚡",
-        "body": "You are {progress}% through '{quest_title}'. Just {remaining} {unit} left to lock in your {coins} coins reward!",
+        "body": "You are {progress}% through '{quest_title}'. Just {remaining} {unit} left to lock in your {coins} Nu Credits reward!",
     },
     {
-        "title": "Don't leave {coins} Nu-Coins on the table! 🪙",
+        "title": "Don't leave {coins} Nu Credits on the table!",
         "body": "Your '{quest_title}' quest is almost done ({progress}%). Knock out the remaining {remaining} {unit} before it resets!",
     },
     {
         "title": "Finish your quest today! 🏆",
-        "body": "Only {remaining} {unit} left for '{quest_title}'. A quick 3-minute session earns you {coins} Nu-Coins!",
+        "body": "Only {remaining} {unit} left for '{quest_title}'. A quick 3-minute session earns you {coins} Nu Credits!",
     },
 ]
 
@@ -265,7 +265,7 @@ TIER_10_INACTIVITY_COMEBACK_COPY = [
 TIER_10_NEW_COURSE_COPY = [
     {
         "title": "Fresh on Nu Age: {course_title}! 🆕✨",
-        "body": "A brand new course just dropped in {category}! Be among the first to explore it and earn milestone Nu-Coins 🚀",
+        "body": "A brand new course just dropped in {category}! Be among the first to explore it and earn milestone Nu Credits 🚀",
     },
     {
         "title": "New course alert: {course_title} 🎓",

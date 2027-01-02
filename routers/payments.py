@@ -447,16 +447,28 @@ def get_store_catalog(db: Session = Depends(get_db)):
         models.StoreProduct.is_active == True
     ).order_by(models.StoreProduct.display_order.asc()).all()
 
+    def _clean_credits_text(val: Optional[str]) -> Optional[str]:
+        if not val:
+            return val
+        return (
+            val.replace("Nu-Coins", "Nu Credits")
+            .replace("Nu-Coin", "Nu Credit")
+            .replace("Coin Pouch", "Credit Pouch")
+            .replace("Coin Sack", "Credit Sack")
+            .replace("Coin Chest", "Credit Chest")
+        )
+
     def _to_dict(p: models.StoreProduct):
+        feats = [_clean_credits_text(str(f)) for f in (p.features or [])]
         return {
             "id": p.id,
-            "name": p.name,
+            "name": _clean_credits_text(p.name) if p.category == "coins" else p.name,
             "category": p.category,
             "badge": p.badge,
             "price": p.price,
             "interval": p.interval,
-            "description": p.description,
-            "features": p.features or [],
+            "description": _clean_credits_text(p.description),
+            "features": feats,
             "materials": p.bonus_materials,
             "generations": p.bonus_generations,
             "coins": p.bonus_coins,
@@ -539,16 +551,16 @@ def exchange_coins_for_generations(
     if user_coins < coins_required:
         raise HTTPException(
             status_code=400,
-            detail=f"Insufficient Nu-Coins. You have {user_coins} coins, but this package requires {coins_required} Nu-Coins."
+            detail=f"Insufficient Nu Credits. You have {user_coins} credits, but this package requires {coins_required} Nu Credits."
         )
 
-    # Deduct coins from user's unified wallet
+    # Deduct credits from user's unified wallet
     success, new_bal, msg = coin_service.spend_coins(
         db=db,
         user_id=current_user.id,
         amount=coins_required,
         category="store_ai_exchange",
-        description=f"Exchanged {coins_required} Nu-Coins for +{gen_awarded} AI Generation Credits",
+        description=f"Exchanged {coins_required} Nu Credits for +{gen_awarded} AI Generation Credits",
         source_type="store_exchange",
         reference_id=payload.package_id,
     )
@@ -569,7 +581,7 @@ def exchange_coins_for_generations(
         "generations_added": gen_awarded,
         "new_bonus_generations": sub.bonus_generations,
         "new_coins_balance": new_bal,
-        "message": f"🎉 Successfully exchanged {coins_required} Nu-Coins for +{gen_awarded} AI Generation Credits!",
+        "message": f"🎉 Successfully exchanged {coins_required} Nu Credits for +{gen_awarded} AI Generation Credits!",
     }
 
 

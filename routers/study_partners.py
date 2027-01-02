@@ -756,7 +756,7 @@ def create_partner_challenge(
 
     wager_amount = int(payload.get("wager_amount") or 0)
     if wager_amount < 0 or wager_amount not in (0, 10, 25, 50, 100):
-        raise HTTPException(status_code=400, detail="Invalid wager amount. Allowed stakes: 0, 10, 25, 50, 100 Nu-Coins.")
+        raise HTTPException(status_code=400, detail="Invalid wager amount. Allowed stakes: 0, 10, 25, 50, 100 Nu Credits.")
 
     is_escrowed = False
     if wager_amount > 0:
@@ -764,14 +764,14 @@ def create_partner_challenge(
         if c_coins < wager_amount:
             raise HTTPException(
                 status_code=400,
-                detail=f"Insufficient Nu-Coins for stake. You have {c_coins} coins, but {wager_amount} coins are required."
+                detail=f"Insufficient Nu Credits for stake. You have {c_coins} credits, but {wager_amount} credits are required."
             )
         ok, _, msg = coin_service.spend_coins(
             db,
             user_id=current_user.id,
             amount=wager_amount,
             category="duel_wager_escrow",
-            description=f"Escrowed {wager_amount} Nu-Coins for Quickfire Duel against {partner.first_name}",
+            description=f"Escrowed {wager_amount} Nu Credits for Quickfire Duel against {partner.first_name}",
             source_type="challenge_escrow",
             reference_id=f"duel_wager_{current_user.id}",
         )
@@ -809,7 +809,7 @@ def create_partner_challenge(
 
     # Notify partner of duel
     try:
-        wager_text = f" ⚔️ Stake: {wager_amount} Nu-Coins each!" if wager_amount > 0 else ""
+        wager_text = f" ⚔️ Stake: {wager_amount} Nu Credits each!" if wager_amount > 0 else ""
         dispatch_notification(
             db=db,
             recipient_user_ids=[partner.id],
@@ -1020,14 +1020,14 @@ def submit_partner_challenge(
         if d_coins < wager:
             raise HTTPException(
                 status_code=400,
-                detail=f"Matching stake of {wager} Nu-Coins required to complete this wagered duel. You have {d_coins} coins."
+                detail=f"Matching stake of {wager} Nu Credits required to complete this wagered duel. You have {d_coins} credits."
             )
         ok, _, msg = coin_service.spend_coins(
             db,
             user_id=current_user.id,
             amount=wager,
             category="duel_wager_match",
-            description=f"Matched {wager} Nu-Coins stake for duel against {ch.challenger.first_name}",
+            description=f"Matched {wager} Nu Credits stake for duel against {ch.challenger.first_name}",
             source_type="challenge_match",
             reference_id=str(ch.id),
         )
@@ -1080,7 +1080,7 @@ def submit_partner_challenge(
                 user_id=current_user.id,
                 amount=wager,
                 category="duel_wager_refund",
-                description=f"Tied duel with {ch.challenger.first_name}: refunded {wager} Nu-Coins stake",
+                description=f"Tied duel with {ch.challenger.first_name}: refunded {wager} Nu Credits stake",
                 source_type="challenge",
                 reference_id=str(ch.id),
             )
@@ -1089,7 +1089,7 @@ def submit_partner_challenge(
                 user_id=ch.challenger_id,
                 amount=wager,
                 category="duel_wager_refund",
-                description=f"Tied duel with {current_user.first_name}: refunded {wager} Nu-Coins stake",
+                description=f"Tied duel with {current_user.first_name}: refunded {wager} Nu Credits stake",
                 source_type="challenge",
                 reference_id=str(ch.id),
             )
@@ -1170,7 +1170,7 @@ def cancel_partner_challenge(
             user_id=ch.challenger_id,
             amount=wager,
             category="duel_wager_refund",
-            description=f"Cancelled duel: refunded {wager} Nu-Coins stake",
+            description=f"Cancelled duel: refunded {wager} Nu Credits stake",
             source_type="challenge_cancel",
             reference_id=str(ch.id),
         )
@@ -1182,7 +1182,7 @@ def cancel_partner_challenge(
 
     return {
         "status": "success",
-        "message": f"Challenge cancelled successfully.{f' Refunded {refunded_coins} Nu-Coins stake.' if refunded_coins else ''}",
+        "message": f"Challenge cancelled successfully.{f' Refunded {refunded_coins} Nu Credits stake.' if refunded_coins else ''}",
         "refunded_coins": refunded_coins,
         "coins_balance": coin_service.get_user_coins(db, current_user.id),
     }
@@ -1222,7 +1222,7 @@ def decline_partner_challenge(
             user_id=ch.challenger_id,
             amount=wager,
             category="duel_wager_refund",
-            description=f"{current_user.first_name} declined duel: refunded {wager} Nu-Coins stake",
+            description=f"{current_user.first_name} declined duel: refunded {wager} Nu Credits stake",
             source_type="challenge_decline",
             reference_id=str(ch.id),
         )
@@ -1234,7 +1234,7 @@ def decline_partner_challenge(
 
     # Notify challenger that challenge was declined and stake was refunded
     try:
-        wager_notice = f" Your {wager} Nu-Coins stake has been refunded." if wager > 0 else ""
+        wager_notice = f" Your {wager} Nu Credits stake has been refunded." if wager > 0 else ""
         dispatch_notification(
             db=db,
             recipient_user_ids=[ch.challenger_id],
@@ -1572,7 +1572,7 @@ def accept_shared_pack(
             db=db,
             recipient_user_ids=[share.sender_id],
             title="Study Pack Accepted! 🌟",
-            body=f"{current_user.first_name} accepted your study pack! You earned +20 Nu-Coins.",
+            body=f"{current_user.first_name} accepted your study pack! You earned +20 Nu Credits.",
             category="study_pack_accepted",
             action_route="/self-study?tab=duo",
             sender_id=current_user.id,

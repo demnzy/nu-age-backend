@@ -100,7 +100,7 @@ def _credit_wallet(db: Session, user_id: uuid.UUID, delta: int, reason: str, ref
     if new_bal < 0:
         raise HTTPException(
             status_code=status.HTTP_402_PAYMENT_REQUIRED,
-            detail=f"Insufficient Nu-Coins balance ({cb.balance} available, {abs(delta)} needed)."
+            detail=f"Insufficient Nu Credits balance ({cb.balance} available, {abs(delta)} needed)."
         )
 
     cb.balance = new_bal
@@ -489,7 +489,7 @@ def submit_pack_for_review(
         "is_official": new_pack.is_official,
         "flashcards_count": len(flashcards),
         "questions_count": len(questions),
-        "message": "Study pack submitted for admin review! You will earn Nu-Coins once approved."
+        "message": "Study pack submitted for admin review! You will earn Nu Credits once approved."
     }
 
 
@@ -773,7 +773,7 @@ def review_pack_submission(
                 db=db,
                 user_ids=[pack.creator_id],
                 title="🎉 Study Pack Approved!",
-                body=f"Your pack '{pack.title}' has been approved and published! You earned {payload.reward_coins} Nu-Coins.",
+                body=f"Your pack '{pack.title}' has been approved and published! You earned {payload.reward_coins} Nu Credits.",
                 action_route="/study",
                 category="study_pack_approved"
             )
@@ -1488,7 +1488,7 @@ def download_study_bundle_batch(
         if balance_after < bundle.price_coins:
             raise HTTPException(
                 status_code=400,
-                detail=f"Insufficient Nu-Coins. Bundle costs {bundle.price_coins} coins, you have {balance_after}."
+                detail=f"Insufficient Nu Credits. Bundle costs {bundle.price_coins} credits, you have {balance_after}."
             )
         balance_after = _credit_wallet(
             db,
