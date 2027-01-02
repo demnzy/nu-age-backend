@@ -35,6 +35,11 @@ class User(Base):
     role = Column(Enum(Roles), nullable=False)
     university = Column(String, nullable=True)
     streak = Column(Integer, default=0, nullable=True)
+    streak_freezes = Column(Integer, default=0, nullable=False, server_default="0")
+    last_streak_freeze_date = Column(Date, nullable=True)
+    email_nudges_mode = Column(String(30), default="all", nullable=False, server_default="all")  # 'all' | 'essential_only'
+    last_reengagement_email_at = Column(DateTime(timezone=True), nullable=True)
+    last_monthly_recap_period = Column(String(16), nullable=True)  # e.g. '2026-12'
     coins_balance = Column(Integer, default=0, nullable=True)
     last_login_date = Column(Date, nullable=True)
     is_verified = Column(Boolean, default=False)

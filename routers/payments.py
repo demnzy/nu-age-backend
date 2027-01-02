@@ -585,6 +585,58 @@ def exchange_coins_for_generations(
     }
 
 
+STREAK_SHIELD_COST = 50
+MAX_STREAK_SHIELDS = 2
+
+
+@router.post("/store/buy-streak-shield")
+def buy_streak_shield(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(auth.get_current_user),
+):
+    """
+    Equips 1 Streak Shield (costs 50 Nu Credits, max 2 equipped at once).
+    Automatically protects 1 missed day so a learner's streak doesn't reset to 0.
+    """
+    current_shields = int(getattr(current_user, "streak_freezes", 0) or 0)
+    if current_shields >= MAX_STREAK_SHIELDS:
+        raise HTTPException(
+            status_code=400,
+            detail="You already have the maximum 2 Streak Shields equipped.",
+        )
+
+    user_coins = coin_service.get_user_coins(db, current_user.id)
+    if user_coins < STREAK_SHIELD_COST:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Insufficient Nu Credits. You need {STREAK_SHIELD_COST} Nu Credits to equip a Streak Shield.",
+        )
+
+    success, new_bal, msg = coin_service.spend_coins(
+        db=db,
+        user_id=current_user.id,
+        amount=STREAK_SHIELD_COST,
+        category="streak_shield",
+        description="Equipped 1 Streak Shield (auto-protects 1 missed day)",
+        source_type="store_shield",
+        reference_id=f"streak_shield_{current_shields + 1}",
+    )
+    if not success:
+        raise HTTPException(status_code=400, detail=msg)
+
+    current_user.streak_freezes = current_shields + 1
+    db.commit()
+    db.refresh(current_user)
+
+    return {
+        "success": True,
+        "streak_freezes": int(current_user.streak_freezes or 0),
+        "max_streak_freezes": MAX_STREAK_SHIELDS,
+        "new_coins_balance": new_bal,
+        "message": f"🛡️ Streak Shield equipped! ({current_user.streak_freezes}/{MAX_STREAK_SHIELDS} active)",
+    }
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # SUPER ADMIN STORE CATALOG STUDIO ENDPOINTS
 # ─────────────────────────────────────────────────────────────────────────────

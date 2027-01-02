@@ -1422,6 +1422,19 @@ def evaluate_and_dispatch_nudges(
                     send_push=True,
                     collapse_id=chosen["collapse_id"],
                 )
+                try:
+                    from services.retention_email_service import maybe_send_reengagement_email
+
+                    emailed = maybe_send_reengagement_email(
+                        db=db,
+                        user=user,
+                        chosen=chosen,
+                        today_wat=today_wat,
+                    )
+                    if emailed:
+                        stats["emails_sent"] = stats.get("emails_sent", 0) + 1
+                except Exception as mail_err:
+                    print(f"[reengagement_engine] Email fallback warning for {u_id}: {mail_err}")
 
             # Update stats
             stat_key = chosen.get("stat_key")

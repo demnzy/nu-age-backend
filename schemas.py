@@ -33,6 +33,9 @@ class UserBase(BaseModel):
     gender: str
     role: str
     streak: Optional[int] = 0
+    coins_balance: Optional[int] = 0
+    streak_freezes: Optional[int] = 0
+    email_nudges_mode: Optional[str] = "all"
     university: Optional[str] = ""
     profile_picture_url: Optional[str] = None
     primary_badge: Optional[dict] = None
@@ -47,6 +50,9 @@ class UserProfile(BaseModel):
     gender: str
     role: str
     streak: Optional[int] = 0
+    coins_balance: Optional[int] = 0
+    streak_freezes: Optional[int] = 0
+    email_nudges_mode: Optional[str] = "all"
     university: Optional[str] = ""
     created_at: Optional[datetime] = None
     is_verified: Optional[bool] = False

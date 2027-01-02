@@ -136,6 +136,8 @@ def sync_user_daily_streak(
         return current_streak
 
     yesterday = today - timedelta(days=1)
+    two_days_ago = today - timedelta(days=2)
+    shield_consumed = False
 
     try:
         if user.last_login_date == today:
@@ -147,7 +149,20 @@ def sync_user_daily_streak(
             base = current_streak if current_streak >= 1 else 1
             new_streak = base + 1
         else:
-            new_streak = 1
+            # Check if the user missed only 1 day and has an equipped Streak Shield
+            missed_only_one_day = current_streak >= 1 and (
+                user.last_login_date == two_days_ago
+                or _was_user_active_on_wat_date(db, user.id, two_days_ago)
+            )
+            available_shields = int(getattr(user, "streak_freezes", 0) or 0)
+            last_freeze = getattr(user, "last_streak_freeze_date", None)
+            if missed_only_one_day and available_shields > 0 and last_freeze != yesterday:
+                user.streak_freezes = max(0, available_shields - 1)
+                user.last_streak_freeze_date = yesterday
+                new_streak = current_streak
+                shield_consumed = True
+            else:
+                new_streak = 1
 
         user.streak = new_streak
         user.last_login_date = today
@@ -156,6 +171,27 @@ def sync_user_daily_streak(
             db.commit()
         else:
             db.flush()
+
+        if commit and shield_consumed:
+            try:
+                from services.notifications import dispatch_notification
+
+                remaining_shields = int(getattr(user, "streak_freezes", 0) or 0)
+                dispatch_notification(
+                    db=db,
+                    recipient_user_ids=[user.id],
+                    title=f"🛡️ Streak Shield saved your {new_streak}-day flame!",
+                    body=(
+                        f"You missed yesterday, so 1 Streak Shield automatically stepped in to protect "
+                        f"your {new_streak}-day streak. {remaining_shields} shield(s) remaining."
+                    ),
+                    category="streak_shield",
+                    action_route="/store?tab=exchange",
+                    send_push=True,
+                    collapse_id=f"streak_shield_{yesterday.isoformat()}",
+                )
+            except Exception as notify_err:
+                print(f"[StreakService] Shield notification notice for {user.id}: {notify_err}")
 
         # Sync streak objective using max(solo_streak, active_duo_streak) so neither clobbers the other
         try:
@@ -193,6 +229,7 @@ def decay_expired_streaks(
     """
     today = today_override or get_today_wat()
     yesterday = today - timedelta(days=1)
+    two_days_ago = today - timedelta(days=2)
     yesterday_start_utc, _ = _wat_day_bounds_utc(yesterday)
 
     try:
@@ -204,6 +241,54 @@ def decay_expired_streaks(
             db.query(models.RefreshToken.user_id)
             .filter(models.RefreshToken.created_at >= yesterday_start_utc)
         )
+
+        # Auto-apply equipped Streak Shields for learners who missed ONLY yesterday
+        shield_candidates = (
+            db.query(models.User)
+            .filter(
+                models.User.streak > 0,
+                models.User.streak_freezes > 0,
+                models.User.last_login_date == two_days_ago,
+                or_(
+                    models.User.last_streak_freeze_date.is_(None),
+                    models.User.last_streak_freeze_date < yesterday,
+                ),
+                ~models.User.id.in_(recently_active_lp),
+                ~models.User.id.in_(recently_active_rt),
+            )
+            .all()
+        )
+        shielded_notifications = []
+        for u in shield_candidates:
+            u.streak_freezes = max(0, int(u.streak_freezes or 0) - 1)
+            u.last_streak_freeze_date = yesterday
+            u.last_login_date = yesterday
+            shielded_notifications.append((u.id, int(u.streak or 0), int(u.streak_freezes or 0)))
+
+        if shielded_notifications:
+            if commit:
+                db.commit()
+                try:
+                    from services.notifications import dispatch_notification
+
+                    for uid, streak_val, rem_val in shielded_notifications:
+                        dispatch_notification(
+                            db=db,
+                            recipient_user_ids=[uid],
+                            title=f"🛡️ Streak Shield saved your {streak_val}-day flame!",
+                            body=(
+                                f"You missed yesterday, so 1 Streak Shield automatically stepped in to protect "
+                                f"your {streak_val}-day streak. {rem_val} shield(s) remaining."
+                            ),
+                            category="streak_shield",
+                            action_route="/store?tab=exchange",
+                            send_push=True,
+                            collapse_id=f"streak_shield_{yesterday.isoformat()}",
+                        )
+                except Exception as notify_err:
+                    print(f"[StreakService] Batch shield notify notice: {notify_err}")
+            else:
+                db.flush()
 
         decayed = (
             db.query(models.User)

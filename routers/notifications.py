@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from pydantic import BaseModel
+import time as _time
 from sqlalchemy.orm import Session, joinedload
 from uuid import UUID
 from typing import Optional, List
@@ -7,7 +9,58 @@ import models
 from services import auth
 from database import get_db
 
-router = APIRouter(prefix="/notifications", tags=["Notifications"])
+router = APIRouter(prefix="/notifications", tags=["Notifications"])
+
+_RECAP_SEND_COOLDOWN: dict[str, float] = {}
+
+
+class EmailPrefsPayload(BaseModel):
+    mode: str  # 'all' | 'essential_only'
+
+
+def _resolve_user_from_bearer_or_token(
+    request: Request,
+    db: Session,
+    token: Optional[str],
+    expected_purpose: str,
+) -> tuple[models.User, Optional[dict]]:
+    """
+    Authenticates via EITHER a signed retention JWT (?token=...) OR an Authorization Bearer token.
+    Returns (user, retention_token_payload_or_none).
+    """
+    if token:
+        from services.retention_email_service import verify_retention_token
+
+        try:
+            payload = verify_retention_token(token, expected_purpose)
+            uid = UUID(str(payload["sub"]))
+        except Exception:
+            raise HTTPException(status_code=401, detail="Invalid or expired link token.")
+        u = db.query(models.User).filter(models.User.id == uid).first()
+        if not u:
+            raise HTTPException(status_code=404, detail="Account not found.")
+        return u, payload
+
+    auth_header = request.headers.get("authorization") or ""
+    if auth_header.lower().startswith("bearer "):
+        raw_jwt = auth_header.split(" ", 1)[1].strip()
+        if raw_jwt:
+            try:
+                u = auth.get_current_user(token=raw_jwt, db=db)
+                return u, None
+            except Exception:
+                pass
+
+    raise HTTPException(status_code=401, detail="Authentication required.")
+
+
+def _mask_email(addr: str) -> str:
+    if not addr or "@" not in addr:
+        return addr or ""
+    local, dom = addr.split("@", 1)
+    if len(local) <= 2:
+        return f"{local[0]}***@{dom}"
+    return f"{local[:2]}{'*' * min(6, max(2, len(local) - 2))}@{dom}"
 
 
 @router.get("", status_code=status.HTTP_200_OK)
@@ -197,6 +250,150 @@ def preview_my_reengagement_nudge(
 
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# MONTHLY LEARNING RECAP & EMAIL PREFERENCES ENDPOINTS
+# ─────────────────────────────────────────────────────────────────────────────
+
+@router.get("/monthly-recap", status_code=status.HTTP_200_OK)
+def get_monthly_recap(
+    request: Request,
+    period: Optional[str] = Query(None, description="YYYY-MM or 'current'"),
+    token: Optional[str] = Query(None, description="Signed email recap link token"),
+    db: Session = Depends(get_db),
+):
+    """Returns structured monthly learning recap data & available periods."""
+    from services.monthly_recap_service import (
+        compute_user_monthly_recap,
+        get_available_recap_periods,
+    )
+
+    user, tok_payload = _resolve_user_from_bearer_or_token(request, db, token, "monthly_recap")
+    eff_period = period or (tok_payload.get("period") if tok_payload else None)
+    recap = compute_user_monthly_recap(db, user, period=eff_period)
+    return {
+        "recap": recap,
+        "available_periods": get_available_recap_periods(count=6),
+    }
+
+
+@router.get("/monthly-recap/{period}/chart.png", status_code=status.HTTP_200_OK)
+def get_monthly_recap_chart_png(
+    period: str,
+    token: str = Query(..., description="Signed email recap link token"),
+    db: Session = Depends(get_db),
+):
+    """Renders high-DPI PNG chart card for Gmail/Apple Mail/Outlook embedding."""
+    from services.monthly_recap_service import (
+        compute_user_monthly_recap,
+        render_monthly_recap_chart_png,
+    )
+    from services.retention_email_service import verify_retention_token
+
+    try:
+        payload = verify_retention_token(token, "monthly_recap")
+        uid = UUID(str(payload["sub"]))
+    except Exception:
+        raise HTTPException(status_code=401, detail="Invalid or expired chart token.")
+
+    user = db.query(models.User).filter(models.User.id == uid).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found.")
+
+    recap = compute_user_monthly_recap(db, user, period=period)
+    png_bytes = render_monthly_recap_chart_png(recap)
+    return Response(
+        content=png_bytes,
+        media_type="image/png",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+@router.post("/monthly-recap/send-me", status_code=status.HTTP_200_OK)
+def send_my_monthly_recap_email(
+    period: Optional[str] = Query(None, description="YYYY-MM or 'current'"),
+    current_user: models.User = Depends(auth.get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Immediately emails the authenticated learner their own Monthly Learning Recap."""
+    from services.monthly_recap_service import (
+        compute_user_monthly_recap,
+        send_monthly_recap_email_for_user,
+    )
+
+    uid_str = str(current_user.id)
+    now_mono = _time.monotonic()
+    last_sent = _RECAP_SEND_COOLDOWN.get(uid_str, 0.0)
+    if now_mono - last_sent < 120.0:
+        raise HTTPException(
+            status_code=429,
+            detail="Please wait a couple minutes before sending another recap email.",
+        )
+
+    eff_period = period
+    if not eff_period:
+        last_recap = compute_user_monthly_recap(db, current_user, period=None)
+        if not last_recap.get("has_activity"):
+            curr_recap = compute_user_monthly_recap(db, current_user, period="current")
+            if curr_recap.get("has_activity"):
+                eff_period = "current"
+
+    sent, recap = send_monthly_recap_email_for_user(
+        db, current_user, period=eff_period, notify_in_app=False
+    )
+    if not sent:
+        raise HTTPException(status_code=502, detail="Could not send recap email right now. Please try again.")
+
+    _RECAP_SEND_COOLDOWN[uid_str] = now_mono
+    return {
+        "success": True,
+        "period": recap["period"],
+        "month_label": recap["month_label"],
+        "email": _mask_email(current_user.email or ""),
+        "message": f"Sent your {recap['month_label']} Learning Recap to {current_user.email}.",
+    }
+
+
+@router.get("/email-preferences", status_code=status.HTTP_200_OK)
+def get_email_preferences(
+    request: Request,
+    token: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+):
+    """Gets the learner's email reminder preference (via signed link token or Bearer auth)."""
+    user, _ = _resolve_user_from_bearer_or_token(request, db, token, "email_prefs")
+    return {
+        "email": _mask_email(user.email or ""),
+        "first_name": user.first_name or "Learner",
+        "mode": getattr(user, "email_nudges_mode", "all") or "all",
+    }
+
+
+@router.post("/email-preferences", status_code=status.HTTP_200_OK)
+def update_email_preferences(
+    request: Request,
+    payload: EmailPrefsPayload,
+    token: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+):
+    """Updates email reminder mode: 'all' or 'essential_only' (exams & monthly recap only)."""
+    mode = (payload.mode or "").strip().lower()
+    if mode not in ("all", "essential_only"):
+        raise HTTPException(status_code=400, detail="Mode must be 'all' or 'essential_only'.")
+
+    user, _ = _resolve_user_from_bearer_or_token(request, db, token, "email_prefs")
+    user.email_nudges_mode = mode
+    db.commit()
+    return {
+        "success": True,
+        "mode": mode,
+        "message": (
+            "Updated: You'll receive smart study nudges (max 2/week), cohort exams, and monthly recaps."
+            if mode == "all"
+            else "Updated: You'll only receive cohort exam alerts and monthly learning recaps."
+        ),
+    }
+
+
 @router.put("/{notification_id}/read", status_code=status.HTTP_200_OK)
 def mark_notification_as_read(
     notification_id: UUID,

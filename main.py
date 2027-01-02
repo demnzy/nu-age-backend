@@ -547,10 +547,15 @@ MIGRATION_STATEMENTS = [
     "CREATE INDEX IF NOT EXISTS ix_questions_journal ON questions(journal_id);",
     'ALTER TABLE "Organisations" ADD COLUMN IF NOT EXISTS certificate_config JSONB;',
     "ALTER TABLE courses ADD COLUMN IF NOT EXISTS certificate_config JSONB;",
-    "CREATE UNIQUE INDEX IF NOT EXISTS ix_enrollments_credential_id_unique ON enrollments(credential_id) WHERE credential_id IS NOT NULL;",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ix_enrollments_credential_id_unique ON enrollments(credential_id) WHERE credential_id IS NOT NULL;",
+    'ALTER TABLE "user" ADD COLUMN IF NOT EXISTS streak_freezes INTEGER DEFAULT 0 NOT NULL;',
+    'ALTER TABLE "user" ADD COLUMN IF NOT EXISTS last_streak_freeze_date DATE;',
+    'ALTER TABLE "user" ADD COLUMN IF NOT EXISTS email_nudges_mode VARCHAR(30) DEFAULT \'all\' NOT NULL;',
+    'ALTER TABLE "user" ADD COLUMN IF NOT EXISTS last_reengagement_email_at TIMESTAMPTZ;',
+    'ALTER TABLE "user" ADD COLUMN IF NOT EXISTS last_monthly_recap_period VARCHAR(16);',
 ]
 
-_ALTER_ADD_COL = re.compile(r"^\s*ALTER\s+TABLE\s+(\w+)\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+(\w+)", re.I)
+_ALTER_ADD_COL = re.compile(r'^\s*ALTER\s+TABLE\s+"?(\w+)"?\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+"?(\w+)"?', re.I)
 _CREATE_TABLE = re.compile(r"^\s*CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+(\w+)", re.I)
 _CREATE_INDEX = re.compile(r"^\s*CREATE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+(\w+)", re.I)
 
@@ -776,7 +781,18 @@ async def _reengagement_worker():
                     if dispatched:
                         print(f"[AUTONOMOUS-WORKER] Dispatched {len(dispatched)} automated nudges at {stats.get('timestamp_wat')}")
                 except Exception as nudge_err:
-                    print(f"[AUTONOMOUS-WORKER] Re-engagement engine warning: {nudge_err}")
+                    print(f"[AUTONOMOUS-WORKER] Re-engagement engine warning: {nudge_err}")
+
+                # 3. End-of-Month Graphical Learning Summary (1st of month 9:00 AM WAT, idempotent catch-up days 1-3)
+                if wat_now.day <= 3 and 9.0 <= hour_wat <= 21.0:
+                    try:
+                        from services.monthly_recap_service import dispatch_monthly_recaps_batch
+
+                        recap_stats = dispatch_monthly_recaps_batch(db=db, batch_limit=100)
+                        if (recap_stats.get("active_sent", 0) + recap_stats.get("fresh_start_sent", 0)) > 0:
+                            print(f"[AUTONOMOUS-WORKER] Monthly recaps dispatched: {recap_stats}")
+                    except Exception as recap_err:
+                        print(f"[AUTONOMOUS-WORKER] Monthly recap warning: {recap_err}")
 
         except Exception as e:
             print(f"[AUTONOMOUS-WORKER] Background loop encountered error: {e}")
