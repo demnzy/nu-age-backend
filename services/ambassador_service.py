@@ -19,6 +19,7 @@ from fastapi import HTTPException, status
 
 import models
 from services.email_service import send_email
+from services.university_normalizer import normalize_university_name
 
 
 def _build_ambassador_invite_html(email: str, university: str, accept_link: str, candidate_name: Optional[str] = None) -> str:
@@ -255,14 +256,14 @@ def invite_campus_ambassador(
     or may register after receiving the invitation.
     """
     clean_email = (email or "").strip().lower()
-    clean_uni = (university or "").strip()
+    clean_uni = normalize_university_name(university) or (university or "").strip()
 
     if not clean_email or "@" not in clean_email:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="A valid email address is required.")
 
     user = db.query(models.User).filter(func.lower(models.User.email) == clean_email).first()
     if not clean_uni:
-        clean_uni = getattr(user, "university", None) or "Campus Partner"
+        clean_uni = normalize_university_name(getattr(user, "university", None)) or "Campus Partner"
 
     # Check for existing ambassador record
     existing = db.query(models.CampusAmbassador).filter(func.lower(models.CampusAmbassador.email) == clean_email).first()
@@ -508,7 +509,7 @@ def submit_ambassador_application(db: Session, payload: Dict[str, Any]) -> model
     """
     clean_email = (payload.get("email") or "").strip().lower()
     clean_name = (payload.get("full_name") or "").strip()
-    clean_uni = (payload.get("university") or "").strip()
+    clean_uni = normalize_university_name(payload.get("university")) or ""
     clean_dept = (payload.get("department") or "").strip()
     clean_level = (payload.get("level") or "").strip()
     clean_phone = (payload.get("phone") or "").strip() or None

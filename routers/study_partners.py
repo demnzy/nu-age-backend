@@ -11,6 +11,7 @@ import schemas
 from database import get_db
 from services import auth, coin_service, promo_service
 from services.notifications import dispatch_notification
+from services.university_normalizer import university_match_key
 
 router = APIRouter(prefix="/study/partnerships", tags=["Study Partnerships"])
 
@@ -308,7 +309,7 @@ def get_partner_recommendations(
     ).limit(80).all()
 
     scored_candidates = []
-    my_uni = (current_user.university or "").strip().lower()
+    my_uni = university_match_key(current_user.university)
 
     my_dept = (getattr(current_user, "department", None) or "").strip().lower()
 
@@ -330,7 +331,7 @@ def get_partner_recommendations(
             pass
 
         # Metric B: University Match
-        cand_uni = (getattr(cand, "university", None) or "").strip().lower()
+        cand_uni = university_match_key(getattr(cand, "university", None))
         if my_uni and cand_uni and my_uni == cand_uni:
             score += 30
             cand_badges.append("Same University")

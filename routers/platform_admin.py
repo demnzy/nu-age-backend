@@ -22,6 +22,7 @@ import models
 from schemas import Roles
 from services import auth, utils
 from services.notifications import send_push_notification
+from services.university_normalizer import normalize_university_name
 import resend
 
 
@@ -643,7 +644,7 @@ def update_user_attributes(
         u.streak = max(0, payload.streak)
 
     if payload.university is not None:
-        u.university = payload.university.strip()
+        u.university = normalize_university_name(payload.university)
 
     db.commit()
     db.refresh(u)
@@ -2102,7 +2103,7 @@ def create_promo_code_admin(
     reward_ai_credits = max(0, payload.reward_ai_credits)
     reward_trial_days = max(0, payload.reward_trial_days)
     reward_badge_slug = payload.reward_badge_slug.strip() if payload.reward_badge_slug else None
-    scoped_university = payload.scoped_university.strip() if payload.scoped_university and payload.scoped_university.strip() else None
+    scoped_university = normalize_university_name(payload.scoped_university)
 
     if payload.rewards and isinstance(payload.rewards, dict):
         if "coins" in payload.rewards:
@@ -2114,7 +2115,7 @@ def create_promo_code_admin(
         if "badge_slug" in payload.rewards and payload.rewards["badge_slug"]:
             reward_badge_slug = str(payload.rewards["badge_slug"]).strip()
         if "scoped_university" in payload.rewards and payload.rewards["scoped_university"]:
-            scoped_university = str(payload.rewards["scoped_university"]).strip()
+            scoped_university = normalize_university_name(str(payload.rewards["scoped_university"]))
 
     # Validate badge if specified
     if reward_badge_slug:
@@ -2413,11 +2414,12 @@ def invite_campus_ambassador_admin(
     current_admin: models.User = Depends(get_current_super_admin),
 ):
     clean_notes = payload.notes.strip() if payload.notes and payload.notes.strip() else None
+    clean_uni = normalize_university_name(payload.university) or (payload.university or "").strip()
 
     ambassador = invite_campus_ambassador(
         db=db,
         email=payload.email,
-        university=payload.university,
+        university=clean_uni,
         notes=clean_notes,
         assigned_promo_code_id=payload.assigned_promo_code_id,
     )

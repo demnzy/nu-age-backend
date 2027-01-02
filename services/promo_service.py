@@ -20,6 +20,7 @@ from fastapi import HTTPException, status
 
 import models
 from services import coin_service
+from services.university_normalizer import university_match_key
 
 
 # Standard preset badges for Nu-Age Gamification
@@ -205,8 +206,8 @@ def redeem_promo_code(db: Session, user_id: uuid.UUID, code_str: str) -> Dict[st
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
 
     if promo.scoped_university:
-        user_uni = (user.university or "").strip().lower()
-        scoped_uni = promo.scoped_university.strip().lower()
+        user_uni = university_match_key(user.university)
+        scoped_uni = university_match_key(promo.scoped_university)
         if not user_uni or user_uni != scoped_uni:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,

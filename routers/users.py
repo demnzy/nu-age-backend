@@ -6,6 +6,7 @@ from sqlalchemy import or_, func
 from sqlalchemy.orm import Session
 import models
 from services import utils, auth
+from services.university_normalizer import normalize_university_name
 from typing import List
 from datetime import datetime, timezone, timedelta
 import random
@@ -224,6 +225,9 @@ async def register_user(
     else:
         user.gender = "Rather not say"
 
+    # Normalize university to canonical full name (strips trailing parenthesized acronyms)
+    user.university = normalize_university_name(user.university)
+
     # Check for existing email safely
     # 1. Check if the username is taken by ANYONE ELSE
     existing_username = db.query(models.User).filter(models.User.username == user.username).first()
@@ -251,7 +255,11 @@ async def register_user(
             user_to_save = existing_user
             user_to_save.password = utils.hash_password(user.password)
             user_to_save.username = user.username
-            # Update any other fields (first_name, last_name, etc.) here
+            user_to_save.first_name = user.first_name
+            user_to_save.last_name = user.last_name
+            user_to_save.gender = user.gender
+            user_to_save.role = user.role
+            user_to_save.university = user.university
     else:
         # 3. Brand new user (Email doesn't exist, and username is free)
         user.password = utils.hash_password(user.password)

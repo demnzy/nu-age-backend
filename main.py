@@ -552,7 +552,53 @@ MIGRATION_STATEMENTS = [
     'ALTER TABLE "user" ADD COLUMN IF NOT EXISTS last_streak_freeze_date DATE;',
     'ALTER TABLE "user" ADD COLUMN IF NOT EXISTS email_nudges_mode VARCHAR(30) DEFAULT \'all\' NOT NULL;',
     'ALTER TABLE "user" ADD COLUMN IF NOT EXISTS last_reengagement_email_at TIMESTAMPTZ;',
-    'ALTER TABLE "user" ADD COLUMN IF NOT EXISTS last_monthly_recap_period VARCHAR(16);',
+    'ALTER TABLE "user" ADD COLUMN IF NOT EXISTS last_monthly_recap_period VARCHAR(16);',
+    """UPDATE "user" SET university = trim(regexp_replace(university, '\\s*\\([A-Za-z0-9 .,&''-]{2,20}\\)\\s*$', '')) WHERE university IS NOT NULL AND university ~ '\\([A-Za-z0-9 .,&''-]{2,20}\\)\\s*$';""",
+    """UPDATE promo_codes SET scoped_university = trim(regexp_replace(scoped_university, '\\s*\\([A-Za-z0-9 .,&''-]{2,20}\\)\\s*$', '')) WHERE scoped_university IS NOT NULL AND scoped_university ~ '\\([A-Za-z0-9 .,&''-]{2,20}\\)\\s*$';""",
+    """UPDATE campus_ambassadors SET university = trim(regexp_replace(university, '\\s*\\([A-Za-z0-9 .,&''-]{2,20}\\)\\s*$', '')) WHERE university ~ '\\([A-Za-z0-9 .,&''-]{2,20}\\)\\s*$';""",
+    """UPDATE campus_ambassador_applications SET university = trim(regexp_replace(university, '\\s*\\([A-Za-z0-9 .,&''-]{2,20}\\)\\s*$', '')) WHERE university ~ '\\([A-Za-z0-9 .,&''-]{2,20}\\)\\s*$';""",
+    """UPDATE "user" SET university = NULL WHERE university IS NOT NULL AND lower(trim(university)) IN ('', 'none', 'null', 'not specified', 'n/a');""",
+    """UPDATE "user" SET university = CASE lower(trim(university))
+        WHEN 'unilag' THEN 'University of Lagos'
+        WHEN 'oau' THEN 'Obafemi Awolowo University'
+        WHEN 'ui' THEN 'University of Ibadan'
+        WHEN 'cu' THEN 'Covenant University'
+        WHEN 'futa' THEN 'Federal University of Technology, Akure'
+        WHEN 'funaab' THEN 'Federal University of Agriculture, Abeokuta'
+        WHEN 'unn' THEN 'University of Nigeria, Nsukka'
+        WHEN 'abu' THEN 'Ahmadu Bello University'
+        WHEN 'abu zaria' THEN 'Ahmadu Bello University'
+        WHEN 'unilorin' THEN 'University of Ilorin'
+        WHEN 'lasu' THEN 'Lagos State University'
+        WHEN 'uniben' THEN 'University of Benin'
+        WHEN 'futminna' THEN 'Federal University of Technology, Minna'
+        WHEN 'fut minna' THEN 'Federal University of Technology, Minna'
+        WHEN 'futo' THEN 'Federal University of Technology, Owerri'
+        WHEN 'unizik' THEN 'Nnamdi Azikiwe University'
+        WHEN 'uniport' THEN 'University of Port Harcourt'
+        WHEN 'oou' THEN 'Olabisi Onabanjo University'
+        WHEN 'abuad' THEN 'Afe Babalola University'
+        WHEN 'pau' THEN 'Pan-Atlantic University'
+        WHEN 'buk' THEN 'Bayero University Kano'
+        WHEN 'unijos' THEN 'University of Jos'
+        WHEN 'unical' THEN 'University of Calabar'
+        WHEN 'uniuyo' THEN 'University of Uyo'
+        WHEN 'eksu' THEN 'Ekiti State University'
+        WHEN 'lautech' THEN 'Ladoke Akintola University of Technology'
+        WHEN 'kwasu' THEN 'Kwara State University'
+        WHEN 'unimaid' THEN 'University of Maiduguri'
+        WHEN 'delsu' THEN 'Delta State University'
+        WHEN 'esut' THEN 'Enugu State University of Science and Technology'
+        WHEN 'rsu' THEN 'Rivers State University'
+        WHEN 'rsust' THEN 'Rivers State University'
+        WHEN 'noun' THEN 'National Open University of Nigeria'
+        ELSE university
+    END WHERE university IS NOT NULL AND lower(trim(university)) IN (
+        'unilag', 'oau', 'ui', 'cu', 'futa', 'funaab', 'unn', 'abu', 'abu zaria',
+        'unilorin', 'lasu', 'uniben', 'futminna', 'fut minna', 'futo', 'unizik',
+        'uniport', 'oou', 'abuad', 'pau', 'buk', 'unijos', 'unical', 'uniuyo',
+        'eksu', 'lautech', 'kwasu', 'unimaid', 'delsu', 'esut', 'rsu', 'rsust', 'noun'
+    );""",
 ]
 
 _ALTER_ADD_COL = re.compile(r'^\s*ALTER\s+TABLE\s+"?(\w+)"?\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+"?(\w+)"?', re.I)

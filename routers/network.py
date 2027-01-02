@@ -4,7 +4,8 @@ from sqlalchemy import or_, and_, not_,func
 import models
 import schemas
 from database import get_db
-from services import auth 
+from services import auth
+from services.university_normalizer import normalize_university_name
 import uuid
 
 router = APIRouter(prefix="/network", tags=["Network"])
@@ -152,27 +153,21 @@ def accept_request(request_id: uuid.UUID, db: Session = Depends(get_db), current
 @router.get("/discover/peers", response_model=list[schemas.NetworkUserResponse])
 def discover_peers(limit: int = 10, db: Session = Depends(get_db), current_user = Depends(auth.get_current_user)):
     """Finds people in the same university, excluding current friends/pending requests."""
-    
-    if not current_user.university:
+    canon_uni = normalize_university_name(current_user.university)
+    if not canon_uni:
         return [] # Can't discover peers if they haven't set their university
 
-    # 1. Build a list of IDs the user is ALREADY connected to (friends, pending, or declined)
-    existing_connections = db.query(models.Connection).filter(
-        or_(
-            models.Connection.requester_id == current_user.id,
-            models.Connection.addressee_id == current_user.id
-        )
-    ).all()
-    
-    excluded_ids = [current_user.id] # Always exclude yourself
-    for conn in existing_connections:
-        excluded_ids.append(conn.addressee_id if conn.requester_id == current_user.id else conn.requester_id)
+    excluded_ids = get_excluded_user_ids(db, current_user.id)
+    base_prefix = canon_uni.lower()
 
-    # 2. Query the User table: Match university (e.g., FUTMinna), but exclude the known IDs
     peers = db.query(models.User).filter(
-        models.User.university == current_user.university,
-        not_(models.User.id.in_(excluded_ids))
-    ).limit(limit).all()
+        models.User.university.isnot(None),
+        or_(
+            func.lower(func.trim(models.User.university)) == base_prefix,
+            func.lower(func.trim(models.User.university)).like(f"{base_prefix} (%)"),
+        ),
+        models.User.id.notin_(excluded_ids),
+    ).order_by(func.random()).limit(limit).all()
 
     return peers
 
@@ -261,24 +256,6 @@ def get_excluded_user_ids(db: Session, user_id: uuid.UUID):
         excluded_ids.add(add_id)
         
     return excluded_ids
-
-
-@router.get("/discover/peers", response_model=list[schemas.NetworkUserResponse])
-def get_discover_peers(limit: int = 10, db: Session = Depends(get_db), current_user = Depends(auth.get_current_user)):
-    """Finds people at the same university, excluding existing connections."""
-    
-    # If the user hasn't set their university, return an empty list or handle accordingly
-    if not current_user.university:
-        return []
-
-    excluded_ids = get_excluded_user_ids(db, current_user.id)
-    
-    peers = db.query(models.User).filter(
-        models.User.university == current_user.university,
-        models.User.id.notin_(excluded_ids)
-    ).order_by(func.random()).limit(limit).all()
-    
-    return peers
 
 
 @router.get("/discover/organization", response_model=list[schemas.NetworkUserResponse])

@@ -23,6 +23,7 @@ Enforces:
 
 import random
 from datetime import datetime, date, timedelta, timezone
+from services.university_normalizer import normalize_university_name
 from typing import Dict, Any, List, Optional, Tuple
 from uuid import UUID
 from sqlalchemy.orm import Session, joinedload
@@ -1314,7 +1315,7 @@ def evaluate_and_dispatch_nudges(
             if new_courses_pool:
                 user_enrolled = enrolled_course_ids.get(u_id, set())
                 u_cats = user_categories.get(u_id, set())
-                user_uni = (getattr(user, "university", "") or "").strip().lower()
+                user_uni = (normalize_university_name(getattr(user, "university", "")) or "").lower()
 
                 available_new = [c for c in new_courses_pool if c.id not in user_enrolled and c.admin_id != u_id]
                 if available_new:
